@@ -8,22 +8,28 @@
     "node": ">=24.11.0"
   },
   "scripts": {
-    "start": "node server.mjs",
-    "test": "node --test tests/*.test.mjs",
-    "test:browser": "node scripts/browser-smoke.mjs",
+    "start": "node scripts/start.mjs",
+    "test": "node --test --test-concurrency=4 tests/*.test.mjs",
+    "test:browser": "node scripts/group-record-browser.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "syntax:check": "node scripts/syntax-check.mjs",
     "repository:check": "node scripts/repository-audit.mjs",
     "check": "npm run repository:check && npm run lint && npm run format:check && npm run syntax:check && npm test",
-    "db:backup": "node scripts/database-maintenance.mjs backup",
-    "db:verify": "node scripts/database-maintenance.mjs verify",
-    "db:restore": "node scripts/database-maintenance.mjs restore"
+    "db:migrate": "node scripts/migrate-postgres.mjs",
+    "db:clean-temp": "node scripts/temporary-schemas.mjs",
+    "db:migrate:schema": "node scripts/migrate-schema.mjs",
+    "db:backup": "node scripts/postgres-maintenance.mjs backup",
+    "db:verify": "node scripts/postgres-maintenance.mjs verify",
+    "db:restore": "node scripts/postgres-maintenance.mjs restore"
   },
   "devDependencies": {
     "eslint": "10.14.0",
     "globals": "17.14.0",
     "prettier": "3.9.10"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
   }
 }

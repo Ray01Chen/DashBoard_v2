@@ -1,3 +1,9 @@
+import {
+  postgresTestEnv,
+  waitForServer,
+  TestDatabase,
+  insertHistoricalReport,
+} from './test-database.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -12,7 +18,17 @@ import { DatabaseSync } from 'node:sqlite';
 import { scryptSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createAuth } from '../auth.mjs';
-import { migrateSites, backupBeforeSiteMigration } from '../site-migration.mjs';
+import { initializeDatabase } from '../database.mjs';
+import {
+  requireFinanceAccess,
+  siteAdminPermissionCodes,
+  pricingPermissions,
+} from '../site-access.mjs';
+import {
+  migrateSites,
+  backupBeforeSiteMigration,
+  initializeLegacyAccounts,
+} from '../site-migration.mjs';
 import { emptySiteConfig } from '../site-management.mjs';
 
 async function start(t, dbPath) {
@@ -26,7 +42,7 @@ async function start(t, dbPath) {
     env: {
       ...process.env,
       PORT: String(port),
-      DB_PATH: dbPath || path.join(folder, 'test.sqlite'),
+      ...postgresTestEnv(dbPath || path.join(folder, 'test.sqlite')),
       BP_MANAGER_PASSWORD: 'manager',
       BP_MEMBER_PASSWORD: 'member',
     },
@@ -44,15 +60,12 @@ async function start(t, dbPath) {
     await rm(folder, { recursive: true, force: true });
   });
   const base = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 200; attempt++) {
-    if (child.exitCode !== null) throw new Error(errors);
-    try {
-      if ((await fetch(base)).ok)
-        return { base, dbPath: dbPath || path.join(folder, 'test.sqlite') };
-    } catch {}
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error('Server startup failed: ' + errors);
+  await waitForServer(
+    child,
+    async () => (await fetch(base)).ok,
+    () => errors,
+  );
+  return { base, dbPath: dbPath || path.join(folder, 'test.sqlite') };
 }
 const request = (base, cookie, method, url, data, headers = {}) =>
   fetch(base + url, {
@@ -77,7 +90,7 @@ async function login(base, username = 'manager', password = username, extra = {}
     user: data.user,
   };
 }
-const grants = ['production.read', 'production.write', 'data.import', 'data.export'];
+const grants = ['production.read', 'issues.write', 'data.export'];
 async function addUser(base, admin, username, siteId, siteRole = 'user') {
   return (
     await result(
@@ -86,11 +99,22 @@ async function addUser(base, admin, username, siteId, siteRole = 'user') {
         password: 'initial-password!',
         site_id: siteId,
         site_role: siteRole,
-        permissions: grants,
+        permissions: siteRole === 'site_admin' ? siteAdminPermissionCodes : grants,
       }),
       201,
     )
   ).user;
+}
+async function grantSystemSite(base, actor, siteId, permissions = siteAdminPermissionCodes) {
+  return result(
+    await request(
+      base,
+      actor.cookie,
+      'PUT',
+      '/api/admin/users/' + actor.user.id + '/sites/' + siteId,
+      { role: 'site_admin', permissions },
+    ),
+  );
 }
 async function configure(base, cookie, line) {
   const config = await result(await request(base, cookie, 'GET', '/api/config'));
@@ -98,7 +122,6 @@ async function configure(base, cookie, line) {
     lines: [line],
     models: ['Model'],
     jobs: ['PD'],
-    stations: ['Pack'],
     personnel: [],
     productionUnits: [
       { line, model: 'Model', dailyTarget: 100, staffing: { day: [], night: [], owners: [] } },
@@ -109,7 +132,8 @@ async function configure(base, cookie, line) {
         line,
         model: 'Model',
         job: 'PD',
-        station: 'Pack',
+        // Stations are reported by the API; a new site may not have any yet.
+        ...(config.stations[0] ? { station: config.stations[0] } : {}),
         active: true,
         hasOutput: true,
       },
@@ -211,17 +235,15 @@ test('multi-site RBAC enforces session ownership, per-site roles, feature grants
   );
   const configA = await configure(base, local.cookie, 'LINE-A'),
     rowA = configA.rows.find((row) => row.active).id;
-  await result(
-    await request(base, local.cookie, 'PUT', `/api/records/${rowA}`, {
-      date: '2099-05-01',
-      shift: 'day',
-      version: 0,
-      configVersion: configA.version,
-      entryMode: true,
-      slots: [{ id: configA.schedules.day[0].id, target: 100, actual: 25, issue: 'A only' }],
-    }),
-  );
+  db = new TestDatabase(dbPath);
+  insertHistoricalReport(db, {
+    row: configA.rows.find((row) => row.id === rowA),
+    date: '2099-05-01',
+    dailyTarget: 100,
+    slots: [{ ...configA.schedules.day[0], target: 100, actual: 25, issue: 'A only' }],
+  });
   // A different session selects B; neither selection can change the other's site.
+  await grantSystemSite(base, admin, siteB.id);
   const adminB = await login(base);
   await result(
     await request(base, adminB.cookie, 'POST', '/api/auth/site', { siteId: siteB.id }),
@@ -229,83 +251,47 @@ test('multi-site RBAC enforces session ownership, per-site roles, feature grants
   const configB = await configure(base, adminB.cookie, 'LINE-B'),
     rowB = configB.rows.find((row) => row.active).id;
   assert.notEqual(rowA, rowB, 'legacy station IDs must be globally owned');
-  await result(
-    await request(base, adminB.cookie, 'PUT', `/api/records/${rowB}`, {
-      date: '2099-05-01',
-      shift: 'day',
-      version: 0,
-      configVersion: configB.version,
-      entryMode: true,
-      slots: [{ id: configB.schedules.day[0].id, target: 100, actual: 70, issue: 'B only' }],
-    }),
-  );
-  const csv =
-    'Row ID,Time slot,Target,Actual,Issue\n' + rowA + ',08:00-09:00,100,33,A imported';
-  const preview = await result(
-    await request(base, local.cookie, 'POST', '/api/import/preview', {
-      date: '2099-05-01',
-      shift: 'day',
-      fileName: 'site.csv',
-      base64: Buffer.from(csv).toString('base64'),
-    }),
-  );
-  assert.deepEqual(preview.errors, []);
-  assert.ok(preview.token);
+  insertHistoricalReport(db, {
+    row: configB.rows.find((row) => row.id === rowB),
+    siteId: siteB.id,
+    date: '2099-05-01',
+    dailyTarget: 100,
+    slots: [{ ...configB.schedules.day[0], target: 100, actual: 70, issue: 'B only' }],
+  });
   const a = await login(base, 'user-a', 'initial-password!', { rememberMe: true });
   assert.match(a.header, /Max-Age=2592000/);
   assert.equal(a.user.sites.length, 1);
+  await result(await request(base, a.cookie, 'POST', '/api/production/issues', {}), 400);
   for (const url of [
     '/api/records?date=2099-05-01&shift=day&site_id=' + siteB.id,
     '/api/config?siteId=' + siteB.id,
     '/api/export?date=2099-05-01&shift=day&site_id=' + siteB.id,
-    '/api/import/template?date=2099-05-01&shift=day&siteId=' + siteB.id,
   ])
     await result(await request(base, a.cookie, 'GET', url), 403);
-  for (const method of ['PUT', 'DELETE'])
-    await result(
-      await request(base, a.cookie, method, `/api/records/${rowB}`, {
-        date: '2099-05-01',
-        shift: 'day',
-        version: 1,
-        configVersion: configA.version,
-        slots: [],
-      }),
-      method === 'DELETE' ? 403 : 404,
-    );
   await result(
-    await request(base, a.cookie, 'PUT', `/api/records/${rowA}`, {
-      site_id: siteB.id,
-      date: '2099-05-01',
-      shift: 'day',
-      version: 1,
-      configVersion: configA.version,
-      slots: [],
-    }),
+    await request(base, a.cookie, 'POST', '/api/production/issues', { site_id: siteB.id }),
     403,
   );
-  await result(
-    await request(base, a.cookie, 'PUT', '/api/entry/complete', {
-      site_id: siteB.id,
-      date: '2099-05-01',
-      configVersion: configA.version,
-      scopes: [],
-      throughLatest: [{ line: 'LINE-B', model: 'Default', shifts: ['day'] }],
-    }),
-    403,
-  );
-  await result(
-    await request(base, a.cookie, 'PUT', '/api/entry/interval/reset', {
-      site_id: siteB.id,
-      date: '2099-05-01',
-      shift: 'day',
-      line: 'LINE-B',
-      model: 'Default',
-      configVersion: configA.version,
-      interval: { start: '08:00', end: '09:00' },
-      expectedVersions: [],
-    }),
-    403,
-  );
+  for (const cookie of [admin.cookie, local.cookie, a.cookie]) {
+    for (const [method, url] of [
+      ['GET', '/entry'],
+      ['GET', '/entry.js'],
+      ['PUT', '/api/entry/complete'],
+      ['PUT', '/api/entry/interval'],
+      ['PUT', '/api/entry/interval/reset'],
+      ['PUT', '/api/entry/records/' + rowA],
+      ['GET', '/api/import/template'],
+      ['POST', '/api/import/preview'],
+      ['POST', '/api/import/apply'],
+      ['PUT', '/api/records/' + rowA],
+      ['DELETE', '/api/records/' + rowA],
+    ]) {
+      await result(
+        await request(base, cookie, method, url, method === 'GET' ? undefined : {}),
+        404,
+      );
+    }
+  }
   await result(
     await request(base, a.cookie, 'POST', '/api/auth/site', { siteId: siteB.id }),
     403,
@@ -317,8 +303,14 @@ test('multi-site RBAC enforces session ownership, per-site roles, feature grants
   assert.equal(reportA.records.length, 1);
   assert.equal(reportA.records[0].slots[0].actual, 25);
   assert.doesNotMatch(JSON.stringify(reportA), /B only|LINE-B/);
-  db = new DatabaseSync(dbPath);
-  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
+  assert.equal(
+    db
+      .prepare(
+        'SELECT conname FROM pg_constraint WHERE connamespace=current_schema()::regnamespace AND NOT convalidated',
+      )
+      .all().length,
+    0,
+  );
   // Same account is an admin in A and a normal user in B.
   localUser = (
     await result(
@@ -326,15 +318,6 @@ test('multi-site RBAC enforces session ownership, per-site roles, feature grants
     )
   ).user;
   assert.equal(localUser.siteRole, 'user');
-  assert.equal(localUser.role, 'operator');
-  await result(
-    await request(base, local.cookie, 'POST', '/api/import/apply', { token: preview.token }),
-    410,
-  );
-  await result(
-    await request(base, a.cookie, 'POST', '/api/import/apply', { token: preview.token }),
-    410,
-  );
   await result(await request(base, local.cookie, 'PUT', '/api/config', configB), 403);
   const reportB = await result(
     await request(base, local.cookie, 'GET', '/api/records?date=2099-05-01&shift=day'),
@@ -349,9 +332,6 @@ test('multi-site RBAC enforces session ownership, per-site roles, feature grants
     409,
   );
   await result(await request(base, local.cookie, 'POST', '/api/auth/site', { siteId: 1 }));
-  await result(
-    await request(base, local.cookie, 'POST', '/api/import/apply', { token: preview.token }),
-  );
   assert.equal(
     (
       await result(
@@ -378,23 +358,11 @@ test('multi-site RBAC enforces session ownership, per-site roles, feature grants
       permissions: ['production.read'],
     }),
   );
-  await result(
-    await request(base, a.cookie, 'PUT', `/api/records/${rowA}`, {
-      date: '2099-05-01',
-      shift: 'day',
-      version: 1,
-      configVersion: configA.version,
-      slots: [],
-    }),
-    403,
-  );
+  await result(await request(base, a.cookie, 'POST', '/api/production/issues', {}), 403);
   await result(
     await request(base, a.cookie, 'GET', '/api/export?date=2099-05-01&shift=day'),
     403,
   );
-  await result(await request(base, a.cookie, 'PUT', '/api/entry/complete', {}), 403);
-  await result(await request(base, a.cookie, 'PUT', '/api/entry/interval/reset', {}), 403);
-  await result(await request(base, a.cookie, 'POST', '/api/import/preview', {}), 403);
   await result(
     await request(base, admin.cookie, 'DELETE', `/api/admin/users/${userA.id}/sites/1`, {}),
   );
@@ -434,7 +402,8 @@ test('multi-site RBAC enforces session ownership, per-site roles, feature grants
 
 function legacyDatabase() {
   const db = new DatabaseSync(':memory:');
-  createAuth(db);
+  initializeLegacyAccounts(db);
+  db.exec('CREATE TABLE system_site_grants(user_id TEXT, site_id INTEGER, permissions TEXT)');
   db.exec(`CREATE TABLE production_records(date TEXT NOT NULL,shift TEXT NOT NULL,row_id INTEGER NOT NULL,slots TEXT,row_snapshot TEXT,PRIMARY KEY(date,shift,row_id));
     CREATE TABLE app_settings(id INTEGER PRIMARY KEY,value TEXT);
     CREATE TABLE record_revisions(date TEXT,shift TEXT,row_id INTEGER,version INTEGER,PRIMARY KEY(date,shift,row_id));
@@ -602,7 +571,9 @@ test('offline restore refuses an implicit overwrite and rescues the destination 
     const current = new DatabaseSync(destination);
     current.exec('CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES(75)');
     current.close();
-    const cli = fileURLToPath(new URL('../scripts/database-maintenance.mjs', import.meta.url));
+    const cli = fileURLToPath(
+      new URL('../scripts/legacy-sqlite-maintenance.mjs', import.meta.url),
+    );
     assert.equal(
       spawnSync(process.execPath, [cli, 'restore', source, destination], { encoding: 'utf8' })
         .status,
@@ -718,9 +689,28 @@ test('global user lifecycle and newly created System Admin access do not depend 
       201,
     )
   ).user;
-  assert.deepEqual((await login(base, normal.username, 'initial-password!')).user.permissions, [
-    'production.read',
-  ]);
+  const normalLogin = await login(base, normal.username, 'initial-password!');
+  assert.deepEqual(normalLogin.user.permissions, ['production.read']);
+  const beforeDelete = (
+    await result(await request(base, root.cookie, 'GET', '/api/admin/users'))
+  ).users.find((user) => user.id === normal.id);
+  const deactivated = await result(
+    await request(base, root.cookie, 'DELETE', `/api/admin/users/${normal.id}`),
+  );
+  assert.equal(Boolean(deactivated.user.is_active), false);
+  const afterDelete = (
+    await result(await request(base, root.cookie, 'GET', '/api/admin/users'))
+  ).users.find((user) => user.id === normal.id);
+  assert.deepEqual(afterDelete.memberships, beforeDelete.memberships);
+  await result(await request(base, normalLogin.cookie, 'GET', '/api/auth/me'), 401);
+  await result(
+    await request(base, '', 'POST', '/api/auth/login', {
+      username: normal.username,
+      password: 'initial-password!',
+    }),
+    401,
+  );
+  assert.equal(Boolean(afterDelete.is_active), false);
   await result(
     await request(base, root.cookie, 'PATCH', `/api/admin/users/${second.id}`, {
       system_role: 'user',
@@ -731,6 +721,10 @@ test('global user lifecycle and newly created System Admin access do not depend 
     await request(base, root.cookie, 'PATCH', `/api/admin/users/${root.user.id}`, {
       system_role: 'user',
     }),
+    409,
+  );
+  await result(
+    await request(base, root.cookie, 'DELETE', `/api/admin/users/${root.user.id}`),
     409,
   );
 });
@@ -865,108 +859,402 @@ test('a header-free streaming write cannot be retargeted when its session switch
     req.destroy();
   }
 });
+test('PostgreSQL upgrade removes retired role and grants without changing identity or stored data', async (t) => {
+  const file = path.join(tmpdir(), 'bp9-role-upgrade-' + Date.now() + '.sqlite');
+  postgresTestEnv(file);
+  const db = new TestDatabase(file);
+  t.after(() => db.close());
+  initializeDatabase(db, 'UPGRADE', { applyMigrations: false });
+  const identity = db
+    .prepare("SELECT id, salt, password_hash, system_role FROM users WHERE username='member'")
+    .get();
+  db.exec("ALTER TABLE users ADD COLUMN role text NOT NULL DEFAULT 'operator'");
+  db.exec("UPDATE users SET role='admin' WHERE username='manager'");
+  db.exec(
+    "INSERT INTO sites(id,site_code,site_name,created_at,updated_at) VALUES (2,'OLD','Existing site','now','now')",
+  );
+  db.prepare(
+    "INSERT INTO user_sites VALUES (?,2,'site_admin','[\"production.read\"]','now','now')",
+  ).run(identity.id);
+  db.prepare('UPDATE user_sites SET permissions=? WHERE user_id=?').run(
+    '["production.read","production.write","data.import","data.export"]',
+    identity.id,
+  );
+  db.exec(
+    'CREATE TABLE app_settings (id integer PRIMARY KEY, value text NOT NULL, site_id integer NOT NULL)',
+  );
+  db.exec('CREATE TABLE import_previews (token_hash text PRIMARY KEY, payload text NOT NULL)');
+  db.prepare('INSERT INTO app_settings VALUES(?,?,?)').run(
+    1,
+    '{"version":7,"preserved":true}',
+    1,
+  );
+  db.prepare('INSERT INTO import_previews VALUES(?,?)').run('retired-preview', '{"keep":true}');
+  const auth = createAuth(db);
+  const login = auth.login(
+    { headers: {}, socket: {} },
+    'member',
+    process.env.BP_MEMBER_PASSWORD || 'member',
+  );
+  assert.ok(login.token);
+  const req = { headers: { cookie: 'bp_session=' + login.token } };
+  initializeDatabase(db);
+  initializeDatabase(db);
+  const current = auth.current(req);
+  assert.equal(current.siteRole, 'user');
+  assert.equal(Object.hasOwn(current, 'role'), false);
+  assert.deepEqual(current.permissions, ['production.read', 'issues.write', 'data.export']);
+  assert.deepEqual(
+    current.sites.find((site) => site.id === 2).permissions,
+    siteAdminPermissionCodes,
+  );
+  const global = db
+    .prepare(
+      "SELECT g.permissions FROM system_site_grants g JOIN users u ON u.id=g.user_id WHERE u.username='manager' AND g.site_id=2",
+    )
+    .get();
+  assert.deepEqual(JSON.parse(global.permissions), siteAdminPermissionCodes);
+  assert.deepEqual(
+    db
+      .prepare("SELECT id, salt, password_hash, system_role FROM users WHERE username='member'")
+      .get(),
+    identity,
+  );
+  assert.equal(
+    db.prepare("SELECT to_regclass('app_settings')::text AS table_name").get().table_name,
+    null,
+  );
+  assert.equal(
+    db.prepare('SELECT value FROM site_settings WHERE site_id=1').get().value,
+    '{"version":7,"preserved":true}',
+  );
+  for (const table of ['archived_app_settings', 'archived_import_previews'])
+    assert.equal(
+      db.prepare('SELECT to_regclass(?)::text AS table_name').get(table).table_name,
+      null,
+    );
+});
 
-test('personal list orders persist by user and site, reject stale/foreign keys and retain new-item order', async (t) => {
-  const { base, dbPath } = await start(t),
-    admin = await login(base);
-  let config = await configure(base, admin.cookie, 'CD10');
-  config.lines = ['CD10', 'CD2', 'CD1'];
-  config.productionUnits = config.lines.map((line) => ({ ...config.productionUnits[0], line }));
-  config = await result(await request(base, admin.cookie, 'PUT', '/api/config', config));
-  const url = '/api/preferences/lists';
-  const initial = await result(await request(base, admin.cookie, 'GET', url));
-  assert.deepEqual(initial.orders.lines.items, ['CD10', 'CD2', 'CD1']);
-  assert.equal(initial.orders.lines.version, 0);
-  const saved = await result(
-    await request(base, admin.cookie, 'PUT', url + '/lines', {
-      items: ['CD1', 'CD10', 'CD2'],
-      version: 0,
-    }),
-  );
-  assert.equal(saved.version, 1);
-  await result(
-    await request(base, admin.cookie, 'PUT', url + '/lines', {
-      items: ['CD1', 'CD2', 'CD10'],
-      version: 0,
-    }),
-    409,
-  );
-  await result(
-    await request(base, admin.cookie, 'PUT', url + '/lines', {
-      items: ['foreign', 'CD2', 'CD10'],
-      version: 1,
-    }),
-    400,
-  );
-  await result(
-    await request(base, admin.cookie, 'PUT', url + '/lines', {
-      items: ['CD1', 'CD1', 'CD10'],
-      version: 1,
-    }),
-    400,
-  );
-  const loginAgain = await login(base);
-  assert.deepEqual(
-    (await result(await request(base, loginAgain.cookie, 'GET', url))).orders.lines.items,
-    saved.items,
-  );
-  const member = await login(base, 'member');
-  const other = await result(await request(base, member.cookie, 'GET', url));
-  assert.deepEqual(other.orders.lines.items, initial.orders.lines.items);
-  await result(
-    await request(base, member.cookie, 'PUT', url + '/lines', {
-      items: ['CD2', 'CD1', 'CD10'],
-      version: 0,
-    }),
-  );
-  assert.deepEqual(
-    (await result(await request(base, admin.cookie, 'GET', url))).orders.lines.items,
-    saved.items,
-  );
-  config.lines = ['CD10', 'CD1', 'CD20'];
-  config.productionUnits = config.lines.map((line) => ({ ...config.productionUnits[0], line }));
-  config = await result(await request(base, admin.cookie, 'PUT', '/api/config', config));
-  const changed = await result(await request(base, admin.cookie, 'GET', url));
-  assert.deepEqual(changed.orders.lines.items, ['CD1', 'CD10', 'CD20']);
-  assert.deepEqual(
-    (await result(await request(base, admin.cookie, 'GET', '/api/config'))).lines,
-    config.lines,
-  );
-  const site = (
+test('site grants are independent of global roles and local delegation cannot exceed its scope', async (t) => {
+  const { base } = await start(t);
+  const root = await login(base);
+  const read = ['production.read'];
+  const localAccount = (
     await result(
-      await request(base, admin.cookie, 'POST', '/api/admin/sites', {
-        site_code: 'ORDER-B',
-        site_name: 'Order B',
+      await request(base, root.cookie, 'POST', '/api/admin/users', {
+        username: 'local-delegator',
+        password: 'initial-password!',
+        site_id: 1,
+        site_role: 'site_admin',
+        permissions: [...read, 'users.manage'],
       }),
       201,
     )
-  ).site;
-  await result(await request(base, admin.cookie, 'GET', url + '?site_id=' + site.id), 403);
+  ).user;
+  const local = await login(base, localAccount.username, 'initial-password!');
+  const member = await addUser(base, root.cookie, 'local-target', 1);
+  const config = await result(await request(base, root.cookie, 'GET', '/api/config'));
+  await result(await request(base, local.cookie, 'GET', '/api/admin/users'), 200);
+  await result(await request(base, local.cookie, 'PUT', '/api/config', config), 403);
   await result(
-    await request(base, admin.cookie, 'PUT', url + '/lines', {
-      items: changed.orders.lines.items,
-      version: 1,
-      site_id: site.id,
+    await request(base, local.cookie, 'GET', '/api/export?date=2099-01-01&shift=day'),
+    403,
+  );
+  await result(await request(base, local.cookie, 'POST', '/api/production/issues', {}), 403);
+  await result(
+    await request(base, local.cookie, 'POST', '/api/admin/users?scope=site', {
+      username: 'forbidden-grant',
+      password: 'initial-password!',
+      site_id: 1,
+      permissions: [...read, 'data.export'],
+    }),
+    403,
+  );
+  const url = '/api/admin/users/' + member.id + '/sites/1';
+  await result(
+    await request(base, local.cookie, 'PUT', url, { role: 'user', permissions: read }),
+    403,
+  );
+  await result(
+    await request(base, root.cookie, 'PUT', url, { role: 'user', permissions: read }),
+  );
+  await result(
+    await request(base, local.cookie, 'PUT', url, {
+      role: 'user',
+      permissions: [...read, 'data.export'],
     }),
     403,
   );
   await result(
-    await request(base, admin.cookie, 'POST', '/api/auth/site', { siteId: site.id }),
+    await request(base, root.cookie, 'PUT', url, {
+      role: 'user',
+      permissions: [...read, 'users.manage'],
+    }),
   );
-  await configure(base, admin.cookie, 'B-ONLY');
-  assert.deepEqual(
-    (await result(await request(base, admin.cookie, 'GET', url))).orders.lines.items,
-    ['B-ONLY'],
-  );
+  const delegatedLogin = await login(base, 'local-target', 'initial-password!');
+  const delegated = delegatedLogin.user;
+  assert.deepEqual(delegated.permissions, [...read, 'users.manage']);
+  await result(await request(base, delegatedLogin.cookie, 'GET', '/api/admin/users'));
   await result(
-    await request(base, member.cookie, 'POST', '/api/auth/site', { siteId: site.id }),
+    await request(base, delegatedLogin.cookie, 'DELETE', `/api/admin/users/${member.id}`),
     403,
   );
-  await result(await request(base, '', 'GET', url), 401);
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+
+  await grantSystemSite(base, root, 1, read);
+  await result(await request(base, root.cookie, 'GET', '/api/admin/sites'));
+  await result(await request(base, root.cookie, 'GET', '/api/admin/users'));
+  await result(await request(base, root.cookie, 'GET', '/api/admin/users?scope=site'), 403);
+  await result(await request(base, root.cookie, 'PUT', '/api/config', config), 403);
+  await result(await request(base, root.cookie, 'POST', '/api/production/issues', {}), 403);
+  const restricted = (await result(await request(base, root.cookie, 'GET', '/api/auth/me')))
+    .user;
+  assert.deepEqual(restricted.permissions, read);
+  await grantSystemSite(base, root, 1, [...read, 'settings.manage']);
+  await result(await request(base, root.cookie, 'PUT', '/api/config', config));
+  await result(await request(base, root.cookie, 'GET', '/api/admin/users?scope=site'), 403);
+});
+
+test('amount settings use one grant, offer GROUPRECORD models, accept typed models and stay per site', async (t) => {
+  const { base, dbPath } = await start(t);
+  const snapshotDb = new TestDatabase(dbPath);
+  t.after(() => snapshotDb.close());
+  const seed = (siteId, models) =>
+    snapshotDb
+      .prepare(
+        "INSERT INTO mes_snapshots(site_id,kind,identity,query_date,payload,normalized,source_hash) VALUES(?,'station',?,'20261210','{}',?,'amount-fixture')",
+      )
+      .run(
+        siteId,
+        'amount-' + siteId,
+        JSON.stringify({ sections: models.map((model) => ({ model })) }),
+      );
+  seed(1, ['ECD-API', '5581207188']);
+  // Retired MES kinds are rejected by the schema.
+  assert.throws(() =>
+    snapshotDb
+      .prepare(
+        "INSERT INTO mes_snapshots(site_id,kind,identity,query_date,payload,source_hash) VALUES(1,'mo','x','','{}','x')",
+      )
+      .run(),
+  );
+  const root = await login(base);
+  const manager = await addUser(base, root.cookie, 'price-manager', 1, 'site_admin');
+  await result(
+    await request(base, root.cookie, 'PUT', `/api/admin/users/${manager.id}/sites/1`, {
+      role: 'site_admin',
+      permissions: [...siteAdminPermissionCodes, ...pricingPermissions],
+    }),
+  );
+  const local = await login(base, manager.username, 'initial-password!');
+  const createSiteUser = async (username, grants = [], siteRole = 'site_user') => {
+    const response = await request(base, local.cookie, 'POST', '/api/admin/users?scope=site', {
+      username,
+      password: 'initial-password!',
+      site_id: 1,
+      site_role: siteRole,
+      permissions: ['production.read', ...grants],
+    });
+    const { user } = await result(response, 201);
+    return { ...(await login(base, username, 'initial-password!')), id: user.id };
+  };
+  const unassigned = await createSiteUser('price-unassigned');
+  const editor = await createSiteUser('price-editor', ['pricing.manage'], 'user');
+  const prices = '/api/settings/model-prices';
+  const rates = '/api/production/price-rates';
+
+  await configure(base, local.cookie, 'PRICE LINE');
+  assert.deepEqual(pricingPermissions, ['pricing.manage']);
+  assert.deepEqual(editor.user.permissions, ['production.read', 'pricing.manage']);
+  const initial = await result(await request(base, local.cookie, 'GET', prices));
+  assert.deepEqual(initial.prices, []);
+  // Only GROUPRECORD models: the configured line model is not from the API.
+  assert.deepEqual(initial.models, ['5581207188', 'ECD-API']);
+  await result(
+    await request(base, editor.cookie, 'PUT', prices, { model: 'Model', usd: '1.23' }),
+  );
+  const typed = await result(
+    await request(base, editor.cookie, 'PUT', prices, { model: ' Typed-1 ', usd: '3' }),
+  );
+  assert.deepEqual(
+    typed.prices.find(({ model }) => model === 'Typed-1'),
+    {
+      model: 'Typed-1',
+      cents: 300,
+    },
+  );
+  for (const invalid of [
+    { model: 'Model', usd: '-1' },
+    { model: '  ', usd: '3' },
+    { model: 'x'.repeat(101), usd: '3' },
+  ])
+    await result(await request(base, local.cookie, 'PUT', prices, invalid), 400);
+  // One grant both edits and views overview amounts.
+  assert.deepEqual((await result(await request(base, editor.cookie, 'GET', rates))).rates, {
+    Model: 123,
+    'Typed-1': 300,
+  });
+  for (const account of [unassigned, root]) {
+    await result(await request(base, account.cookie, 'GET', prices), 403);
+    await result(await request(base, account.cookie, 'GET', rates), 403);
+  }
+  const editorGrant = '/api/admin/users/' + editor.id + '/sites/1';
+  await result(
+    await request(base, local.cookie, 'PUT', editorGrant, {
+      role: 'user',
+      permissions: ['production.read'],
+    }),
+  );
+  await result(await request(base, editor.cookie, 'GET', prices), 403);
+  await result(await request(base, editor.cookie, 'GET', rates), 403);
+
+  const { site } = await result(
+    await request(base, root.cookie, 'POST', '/api/admin/sites', {
+      site_code: 'PRICE2',
+      site_name: 'Second factory',
+    }),
+    201,
+  );
+  const otherAccount = await addUser(
+    base,
+    root.cookie,
+    'other-price-manager',
+    site.id,
+    'site_admin',
+  );
+  await result(
+    await request(
+      base,
+      root.cookie,
+      'PUT',
+      `/api/admin/users/${otherAccount.id}/sites/${site.id}`,
+      {
+        role: 'site_admin',
+        permissions: [...siteAdminPermissionCodes, ...pricingPermissions],
+      },
+    ),
+  );
+  const other = await login(base, otherAccount.username, 'initial-password!');
+  await configure(base, other.cookie, 'OTHER PRICE LINE');
+  assert.deepEqual((await result(await request(base, other.cookie, 'GET', rates))).rates, {});
+  await result(await request(base, other.cookie, 'PUT', prices, { model: 'Model', usd: '0' }));
+  assert.deepEqual((await result(await request(base, other.cookie, 'GET', rates))).rates, {
+    Model: 0,
+  });
+  await result(
+    await request(base, local.cookie, 'PUT', prices, { model: 'Typed-1', usd: null }),
+  );
+  assert.deepEqual((await result(await request(base, local.cookie, 'GET', rates))).rates, {
+    Model: 123,
+  });
+});
+
+test('account creation and reset accept nonempty short passwords and preserve authorization', async (t) => {
+  const { base } = await start(t);
+  const root = await login(base);
+  const payload = { username: 'short-password', site_id: 1 };
+  const empty = await result(
+    await request(base, root.cookie, 'POST', '/api/admin/users', {
+      ...payload,
+      password: '',
+    }),
+    400,
+  );
+  assert.equal(empty.code, 'errManagementPassword');
+  const { user } = await result(
+    await request(base, root.cookie, 'POST', '/api/admin/users', {
+      ...payload,
+      password: 'x',
+    }),
+    201,
+  );
+  assert.equal(Object.hasOwn(user, 'password_hash'), false);
+  const local = await login(base, payload.username, 'x');
+  const path = '/api/admin/users/' + user.id;
+  await result(await request(base, local.cookie, 'PATCH', path, { password: 'y' }), 403);
+  await result(await request(base, root.cookie, 'PATCH', path, { password: '' }), 400);
+  await result(await request(base, root.cookie, 'PATCH', path, { password: 'ก' }));
+  await result(await request(base, local.cookie, 'GET', '/api/auth/me'), 401);
+  assert.equal((await login(base, payload.username, 'ก')).user.siteRole, 'user');
+});
+
+test('finance provisioning is offline, revokes sessions and protects account identity', async (t) => {
+  const { base, dbPath } = await start(t);
+  const root = await login(base);
+  const password = 'dedicated-finance-test!';
+  const account = (
+    await result(
+      await request(base, root.cookie, 'POST', '/api/admin/users', {
+        username: 'finance-test',
+        password,
+        system_role: 'system_admin',
+      }),
+      201,
+    )
+  ).user;
+  assert.throws(() => requireFinanceAccess(root.user), { status: 403 });
+  await result(
+    await request(base, root.cookie, 'PATCH', '/api/admin/users/' + account.id, {
+      finance_access: 1,
+    }),
+    403,
+  );
+  const previous = await login(base, account.username, password);
+  assert.equal(previous.user.financeAccess, false);
+  const env = postgresTestEnv(dbPath);
+  // Asynchronous: a blocked event loop would reuse keep-alive sockets the server closed.
+  const provision = async (action, username = account.username) => {
+    const child = spawn(
+      process.execPath,
+      ['scripts/set-finance-access.mjs', action, username, '--schema', env.PGSCHEMA],
+      { env: { ...process.env, ...env } },
+    );
+    let stderr = '';
+    child.stderr.on('data', (data) => (stderr += data));
+    const [status] = await once(child, 'exit');
+    return { status, stderr };
+  };
+  assert.notEqual((await provision('grant', 'manager')).status, 0);
+  assert.notEqual((await provision('grant', 'member')).status, 0);
+  const granted = await provision('grant');
+  assert.equal(granted.status, 0, granted.stderr);
+  await result(await request(base, previous.cookie, 'GET', '/api/auth/me'), 401);
+  const protectedLogin = await login(base, account.username, password);
+  assert.equal(protectedLogin.user.financeAccess, true);
+  requireFinanceAccess(protectedLogin.user);
+  for (const changes of [
+    { password: 'ordinary-reset!' },
+    { system_role: 'user' },
+    { is_active: false },
+  ])
+    await result(
+      await request(base, root.cookie, 'PATCH', '/api/admin/users/' + account.id, changes),
+      403,
+    );
+  await result(
+    await request(base, root.cookie, 'DELETE', '/api/admin/users/' + account.id),
+    403,
+  );
+  await result(
+    await request(base, root.cookie, 'PUT', '/api/admin/users/' + account.id + '/sites/1', {
+      role: 'site_admin',
+      permissions: siteAdminPermissionCodes,
+    }),
+    403,
+  );
+  await result(await request(base, protectedLogin.cookie, 'GET', '/api/finance'), 404);
+  const revoked = await provision('revoke');
+  assert.equal(revoked.status, 0, revoked.stderr);
+  await result(await request(base, protectedLogin.cookie, 'GET', '/api/auth/me'), 401);
+  assert.equal((await login(base, account.username, password)).user.financeAccess, false);
+  const db = new TestDatabase(dbPath);
   try {
-    assert.equal(db.prepare('SELECT count(*) AS count FROM user_list_orders').get().count, 2);
-    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    assert.deepEqual(
+      db
+        .prepare("SELECT action FROM security_audit WHERE action LIKE 'finance.%' ORDER BY id")
+        .all()
+        .map(({ action }) => action),
+      ['finance.grant', 'finance.revoke'],
+    );
   } finally {
     db.close();
   }

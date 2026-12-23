@@ -1,6 +1,6 @@
-import { byProduction } from './list-order.js';
+import { listOrder } from './list-order.js';
 import { allocateDailyTarget } from './production-targets.js';
-import { productionUnits, productionLabel, productionKey } from './production-models.js';
+import { lineTargetState } from './line-configuration.js';
 const minute = (time) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
 /** Validate the same circular clock ranges used by the server. Splitting at
  * midnight catches overlaps between the night shift and next day's day shift. */
@@ -19,6 +19,8 @@ export function scheduleIssues(schedules) {
       continue;
     }
     for (const slot of slots) {
+      if (Object.hasOwn(slot, 'includeTarget') && typeof slot.includeTarget !== 'boolean')
+        issues.add('errSchedule');
       if (
         !['production', 'break'].includes(slot.kind) ||
         !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot.start) ||
@@ -51,16 +53,17 @@ export function schedulePreview(config, schedules, line, { t, esc, previewKey })
   }));
   const extent = Math.max(1, ...ranges.map((slot) => slot.offset + slot.duration));
   const issues = scheduleIssues(schedules);
-  const units = byProduction(productionUnits(config)).filter(
-    (unit) => !line || unit.line === line,
-  );
+  const units = listOrder(config.lines || [])
+    .map((line) => ({ line }))
+    .filter((unit) => !line || unit.line === line);
   // A template does not own a numeric target. Preview the first applicable
-  // model using its real daily preset, and show that identity explicitly.
-  const unit = units.find((unit) => productionKey(unit) === previewKey) || units[0];
+  // line using its real daily preset. No manual model choices belong in settings.
+  const unit = units.find((unit) => unit.line === previewKey) || units[0];
+  const dailyTarget = unit ? lineTargetState(config, unit.line).value : null;
   const targets = unit
-    ? allocateDailyTarget({ ...config, schedules, lineSchedules: {} }, unit.dailyTarget)
+    ? allocateDailyTarget({ ...config, schedules, lineSchedules: {} }, dailyTarget)
     : [];
-  return `<section class="panel schedule-preview"><div class="schedule-preview-heading"><h3>${esc(t('scheduleTimeline'))}</h3>${unit ? `<label>${esc(t('schedulePreviewTarget'))}<select data-schedule-preview-unit>${units.map((value) => `<option value="${esc(productionKey(value))}" ${productionKey(value) === productionKey(unit) ? 'selected' : ''}>${esc(productionLabel(value))}</option>`).join('')}</select></label>` : ''}</div><div class="schedule-timeline-scroll"><svg class="schedule-timeline" viewBox="0 0 1000 76" preserveAspectRatio="none" role="img" aria-label="${esc(t('scheduleTimeline'))}">${ranges
+  return `<section class="panel schedule-preview"><div class="schedule-preview-heading"><h3>${esc(t('scheduleTimeline'))}</h3>${unit ? `<label>${esc(t('schedulePreviewTarget'))}<select data-schedule-preview-unit>${units.map((value) => `<option value="${esc(value.line)}" ${value.line === unit.line ? 'selected' : ''}>${esc(value.line)}</option>`).join('')}</select></label>` : ''}</div><div class="schedule-timeline-scroll"><svg class="schedule-timeline" viewBox="0 0 1000 76" preserveAspectRatio="none" role="img" aria-label="${esc(t('scheduleTimeline'))}">${ranges
     .filter((slot) => Number.isFinite(slot.offset + slot.duration) && slot.duration > 0)
     .map((slot) => {
       const x = (slot.offset / extent) * 1000,
@@ -69,5 +72,5 @@ export function schedulePreview(config, schedules, line, { t, esc, previewKey })
     })
     .join(
       '',
-    )}</svg></div><p class="${issues.length ? 'negative' : 'muted'}" role="status">${esc(t(issues.length ? 'scheduleInvalid' : 'scheduleValid'))}</p><p>${esc(t('production'))} ▰ · ${esc(t('break'))} ▱ · ${esc(t('scheduleTargetHelp'))}</p>${unit ? `<details><summary>${esc(t('schedulePreviewTarget'))} · ${esc(productionLabel(unit))}</summary><div class="table-scroll"><table><thead><tr><th>${esc(t('timeSlot'))}</th><th>${esc(t('type'))}</th><th>${esc(t('target'))}</th></tr></thead><tbody>${slots.map((slot) => `<tr><td>${esc(slot.start)}–${esc(slot.end)}</td><td>${esc(t(slot.kind))}</td><td>${slot.kind === 'break' ? '—' : (targets.find((value) => value.id === slot.id)?.target ?? '—')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}</section>`;
+    )}</svg></div><p class="${issues.length ? 'negative' : 'muted'}" role="status">${esc(t(issues.length ? 'scheduleInvalid' : 'scheduleValid'))}</p><p>${esc(t('production'))} ▰ · ${esc(t('break'))} ▱ · ${esc(t('scheduleTargetHelp'))}</p>${unit ? `<details><summary>${esc(t('schedulePreviewTarget'))} · ${esc(unit.line)}</summary><div class="table-scroll"><table><thead><tr><th>${esc(t('timeSlot'))}</th><th>${esc(t('type'))}</th><th>${esc(t('target'))}</th></tr></thead><tbody>${slots.map((slot) => `<tr><td>${esc(slot.start)}–${esc(slot.end)}</td><td>${esc(t(slot.kind))}</td><td>${slot.kind === 'break' && slot.includeTarget !== true ? 0 : (targets.find((value) => value.id === slot.id)?.target ?? '—')}</td></tr>`).join('')}</tbody></table></div></details>` : ''}</section>`;
 }

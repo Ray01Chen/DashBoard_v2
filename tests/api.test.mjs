@@ -1,4 +1,9 @@
-import { DatabaseSync } from 'node:sqlite';
+import {
+  postgresTestEnv,
+  waitForServer,
+  TestDatabase,
+  insertHistoricalReport,
+} from './test-database.mjs';
 import { createTestClient, testAuthEnv } from './test-auth.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,10 +13,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { request as httpRequest } from 'node:http';
 import { readSpreadsheet } from '../spreadsheet.mjs';
 
-test('production API and SQLite persistence', async (t) => {
+test('production API and PostgreSQL persistence', async (t) => {
   const folder = await mkdtemp(path.join(tmpdir(), 'bp9-api-test-'));
   const socket = createServer();
   socket.listen(0, '127.0.0.1');
@@ -20,8 +24,7 @@ test('production API and SQLite persistence', async (t) => {
   await new Promise((resolve) => socket.close(resolve));
   const base = `http://127.0.0.1:${port}`;
   let child;
-  const client = createTestClient(base),
-    operator = createTestClient(base, 'member');
+  const client = createTestClient(base);
   async function start() {
     child = spawn(process.execPath, ['server.mjs'], {
       cwd: new URL('..', import.meta.url),
@@ -29,22 +32,18 @@ test('production API and SQLite persistence', async (t) => {
         ...process.env,
         ...testAuthEnv,
         PORT: String(port),
-        DB_PATH: path.join(folder, 'test.sqlite'),
+        ...postgresTestEnv(path.join(folder, 'test.sqlite')),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let logs = '';
     child.stderr.on('data', (d) => (logs += d));
     child.stdout.on('data', (d) => (logs += d));
-    for (let i = 0; i < 200; i++) {
-      if (child.exitCode !== null) throw new Error(logs);
-      try {
-        const res = await client(`${base}/api/config`);
-        if (res.ok) return;
-      } catch {}
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error('Server failed to start: ' + logs);
+    await waitForServer(
+      child,
+      async () => (await client(`${base}/api/config`)).ok,
+      () => logs,
+    );
   }
   async function stop() {
     if (child && child.exitCode === null) {
@@ -77,9 +76,11 @@ test('production API and SQLite persistence', async (t) => {
     await t.test('workbook metadata and static content', async () => {
       const config = await (await client(base + '/api/config')).json();
       assert.equal(config.rows.length, 77);
-      assert.equal(config.monitoring.pageRotateSeconds, 12);
+      assert.equal(Object.hasOwn(config, 'lineTargets'), false);
+      assert.equal(Object.hasOwn(config, 'lineStaffing'), false);
+      assert.equal(Object.hasOwn(config.monitoring, 'pageRotateSeconds'), false);
       assert.equal(new Set(config.rows.map((r) => r.line)).size, 12);
-      assert.equal(config.slots.length, 5);
+      assert.equal(config.schedules.day.filter((slot) => slot.kind === 'production').length, 5);
       assert.equal(
         config.rows.find((r) => r.line === 'CDS301' && r.job === 'AE').station,
         null,
@@ -89,86 +90,30 @@ test('production API and SQLite persistence', async (t) => {
         /<title>BP9 - Production Center<\/title>/,
       );
     });
-    await t.test('create preserves explicit zero and blanks', async () => {
-      const res = await request('PUT', '/api/records/3', record);
-      assert.equal(res.status, 200);
-      const saved = await res.json();
-      assert.equal(saved.version, 1);
-      assert.equal(saved.slots[0].actual, 0);
-      assert.equal(saved.slots[1].actual, null);
-      assert.equal((await get()).records.length, 1);
-    });
-    await t.test(
-      'operator direct API never writes metadata, including legacy-style payloads',
-      async () => {
-        const config = await (await client(base + '/api/config')).json();
-        for (const [index, entryMode] of [undefined, false, true].entries()) {
-          const response = await operator(base + '/api/records/10', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json', 'X-Role': 'admin' },
-            body: JSON.stringify({
-              date: `2099-05-0${index + 1}`,
-              shift: 'day',
-              version: 0,
-              configVersion: config.version,
-              entryMode,
-              dayTeam: 'forged',
-              nightTeam: 'forged',
-              owner: 'forged',
-              dailyTarget: 999,
-              rowSnapshot: { line: 'forged' },
-              defaultsSnapshot: { sourceDailyTarget: 999 },
-              slots: [
-                {
-                  id: config.schedules.day[0].id,
-                  start: '00:00',
-                  end: '00:01',
-                  target: 999,
-                  actual: 0,
-                  issue: 'accepted',
-                },
-              ],
-            }),
-          });
-          assert.equal(response.status, 200);
-          const saved = await response.json();
-          assert.equal(saved.dayTeam, '');
-          assert.equal(saved.nightTeam, '');
-          assert.equal(saved.owner, '');
-          assert.equal(saved.dailyTarget, null);
-          assert.equal(saved.slots[0].target, null);
-          assert.equal(saved.slots[0].actual, 0);
-          assert.equal(saved.slots[0].issue, 'accepted');
-          assert.equal(saved.slots[0].start, config.schedules.day[0].start);
-          assert.equal(saved.rowSnapshot.line, config.rows.find((row) => row.id === 10).line);
-          assert.equal(saved.defaultsSnapshot.sourceDailyTarget, null);
-          assert.equal(saved.updatedBy, 'member');
-        }
-        const current = (
-          await (await operator(base + '/api/records?date=2099-05-01&shift=day')).json()
-        ).records[0];
-        const response = await operator(base + '/api/records/10', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            date: '2099-05-01',
-            shift: 'day',
-            version: current.version,
-            configVersion: config.version,
-            entryMode: false,
-            owner: 'forged',
-            dailyTarget: 999,
-            slots: [{ id: current.slots[0].id, target: 999, actual: null }],
-          }),
+    await t.test('historical reports preserve explicit zero and blanks', async () => {
+      const config = await (await client(base + '/api/config')).json();
+      const db = new TestDatabase(path.join(folder, 'test.sqlite'));
+      try {
+        const savedSlots = config.schedules.day
+          .filter((slot) => slot.kind === 'production')
+          .map((slot, index) => ({ ...slot, ...record.slots[index] }));
+        insertHistoricalReport(db, {
+          ...record,
+          version: 2,
+          row: config.rows.find((row) => row.id === 3),
+          slots: savedSlots.map((slot, index) => (index ? slot : { ...slot, actual: 90 })),
         });
-        assert.equal(response.status, 200);
-        const patched = await response.json();
-        assert.equal(patched.slots[0].actual, null);
-        assert.equal(patched.slots[0].issue, 'accepted');
-        assert.equal(patched.slots[0].target, null);
-        assert.deepEqual(patched.defaultsSnapshot, current.defaultsSnapshot);
-      },
-    );
+        insertHistoricalReport(db, {
+          date: '2026-11-06',
+          row: config.rows.find((row) => row.id === 4),
+          slots: [{ ...savedSlots[0], target: null, actual: 0, issue: '' }],
+        });
+      } finally {
+        db.close();
+      }
+      assert.equal((await get('2026-11-06')).records[0].slots[0].actual, 0);
+      assert.equal((await get()).records[0].slots[1].actual, null);
+    });
     await t.test('date and shift isolation', async () => {
       assert.equal((await get('2026-11-05')).records.length, 0);
       assert.equal(
@@ -176,54 +121,6 @@ test('production API and SQLite persistence', async (t) => {
           .length,
         0,
       );
-    });
-    await t.test('reject stale writes and invalid input', async () => {
-      assert.equal((await request('PUT', '/api/records/3', record)).status, 409);
-      assert.equal((await request('PUT', '/api/records/999', record)).status, 404);
-      assert.equal(
-        (await request('PUT', '/api/records/4', { ...record, date: '2026-02-30' })).status,
-        400,
-      );
-      assert.equal(
-        (await request('PUT', '/api/records/4', { ...record, slots: [] })).status,
-        400,
-      );
-      assert.equal(
-        (
-          await request('PUT', '/api/records/4', {
-            ...record,
-            slots: [null, ...record.slots.slice(1)],
-          })
-        ).status,
-        400,
-      );
-      assert.equal((await request('PUT', '/api/records/4', null)).status, 400);
-      assert.equal(
-        (
-          await request('PUT', '/api/records/4', {
-            ...record,
-            slots: [{ target: -1, actual: 1, issue: '' }, ...record.slots.slice(1)],
-          })
-        ).status,
-        400,
-      );
-      assert.equal(
-        (
-          await request('PUT', '/api/records/4', {
-            ...record,
-            slots: [{ target: 1.5, actual: 1, issue: '' }, ...record.slots.slice(1)],
-          })
-        ).status,
-        400,
-      );
-    });
-    await t.test('update and version increment', async () => {
-      record = { ...record, version: 1 };
-      record.slots[0].actual = 90;
-      const res = await request('PUT', '/api/records/3', record);
-      assert.equal(res.status, 200);
-      assert.equal((await res.json()).version, 2);
-      assert.equal((await get()).records[0].slots[0].actual, 90);
     });
     await t.test('CSV includes all slots, escaped text and formula protection', async () => {
       const res = await client(base + '/api/export?date=2026-11-04&shift=day&line=CD303');
@@ -291,7 +188,7 @@ test('production API and SQLite persistence', async (t) => {
       },
     );
     await t.test(
-      'absolute reporting thresholds and page rotation validate and persist',
+      'absolute reporting thresholds and GROUPRECORD interval validate and persist',
       async () => {
         const config = await (await client(base + '/api/config')).json();
         config.monitoring.unified.reporting = {
@@ -299,9 +196,14 @@ test('production API and SQLite persistence', async (t) => {
           graceMinutes: 30,
           redAfterMinutes: 45,
         };
-        for (const seconds of [-1, 0.5, 3601]) {
+        for (const seconds of [0, 0.5, 86401, '180']) {
           const invalid = structuredClone(config);
-          invalid.monitoring.pageRotateSeconds = seconds;
+          invalid.mes.intervals.station = seconds;
+          assert.equal((await request('PUT', '/api/config', invalid)).status, 400);
+        }
+        for (const unit of [undefined, 'minutes']) {
+          const invalid = structuredClone(config);
+          invalid.mes.intervalUnit = unit;
           assert.equal((await request('PUT', '/api/config', invalid)).status, 400);
         }
         const invalid = structuredClone(config);
@@ -311,25 +213,48 @@ test('production API and SQLite persistence', async (t) => {
           (await (await client(base + '/api/config')).json()).version,
           config.version,
         );
-        config.monitoring.pageRotateSeconds = 0;
+        config.mes.intervals.station = 17;
         const response = await request('PUT', '/api/config', config);
         assert.equal(response.status, 200);
         const saved = await response.json();
         assert.equal(saved.monitoring.unified.reporting.redAfterMinutes, 45);
-        assert.equal(saved.monitoring.pageRotateSeconds, 0);
+        assert.equal(saved.mes.intervals.station, 17);
+        assert.equal(saved.mes.intervalUnit, 'seconds');
+      },
+    );
+    await t.test(
+      'JSONB key ordering does not create a new settings version on restart',
+      async () => {
+        const before = await (await client(base + '/api/config')).json();
+        await stop();
+        const database = new TestDatabase(path.join(folder, 'test.sqlite'));
+        try {
+          database.exec('UPDATE site_settings SET value=(value::jsonb)::text');
+        } finally {
+          database.close();
+        }
+        await start();
+        const after = await (await client(base + '/api/config')).json();
+        assert.equal(after.version, before.version);
+        assert.equal(after.mes.intervalUnit, 'seconds');
+        assert.equal(after.mes.intervals.station, 17);
+        assert.equal(after.monitoring.refreshSeconds, before.monitoring.refreshSeconds);
       },
     );
     await t.test(
       'persists after server restart and safely retires old manual capacity',
       async () => {
         await stop();
-        const database = new DatabaseSync(path.join(folder, 'test.sqlite'));
+        const database = new TestDatabase(path.join(folder, 'test.sqlite'));
         const prior = JSON.parse(
-          database.prepare('SELECT value FROM app_settings WHERE id=1').get().value,
+          database.prepare('SELECT value FROM site_settings WHERE site_id=1').get().value,
         );
         prior.monitoring.capacity = { obsolete: { standardUPH: 123, deadline: '01:30' } };
+        prior.mes.intervals = { station: 17, mo: 60, line: 60 };
+        prior.mes.apiGroups = true;
+        prior.mesTargetSources = { [prior.lines[0]]: 'api' };
         database
-          .prepare('UPDATE app_settings SET value=? WHERE id=1')
+          .prepare('UPDATE site_settings SET value=? WHERE site_id=1')
           .run(JSON.stringify(prior));
         database.close();
         await start();
@@ -340,78 +265,25 @@ test('production API and SQLite persistence', async (t) => {
         const config = await (await client(base + '/api/config')).json();
         assert.equal(config.monitoring.unified.performance.green, 96);
         assert.equal(config.monitoring.unified.reporting.redAfterMinutes, 45);
-        assert.equal(config.monitoring.pageRotateSeconds, 0);
+        assert.equal(config.mes.intervals.station, 17);
         assert.equal(Object.hasOwn(config.monitoring, 'capacity'), false);
-      },
-    );
-    await t.test('delete checks version and only removes selected record', async () => {
-      assert.equal(
-        (
-          await request('DELETE', '/api/records/3', {
-            date: record.date,
-            shift: 'day',
-            version: 1,
-          })
-        ).status,
-        409,
-      );
-      assert.equal(
-        (
-          await request('DELETE', '/api/records/3', {
-            date: record.date,
-            shift: 'day',
-            version: 2,
-          })
-        ).status,
-        200,
-      );
-      assert.equal((await get()).records.length, 0);
-    });
-    await t.test(
-      'preserves Chinese and Thai when a UTF-8 character spans request chunks',
-      async () => {
-        const login = await fetch(base + '/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: 'member', password: 'member' }),
-        });
-        const cookie = login.headers.get('set-cookie').split(';')[0];
-        const issue = '中文 ทีมเช้า',
-          config = await (await client(base + '/api/config')).json(),
-          payload = {
-            ...record,
-            date: '2026-11-06',
-            version: 0,
-            configVersion: config.version,
-            dayTeam: 'forged',
-            slots: [{ id: config.schedules.day[0].id, actual: 0, issue }],
-          };
-        const encoded = Buffer.from(JSON.stringify(payload)),
-          split = encoded.lastIndexOf(Buffer.from('中')) + 1;
-        const result = await new Promise((resolve, reject) => {
-          const req = httpRequest(
-            base + '/api/records/4',
-            { method: 'PUT', headers: { 'Content-Type': 'application/json', Cookie: cookie } },
-            (res) => {
-              const chunks = [];
-              res.on('data', (chunk) => chunks.push(chunk));
-              res.on('end', () =>
-                resolve({
-                  status: res.statusCode,
-                  data: JSON.parse(Buffer.concat(chunks).toString('utf8')),
-                }),
-              );
-              res.on('error', reject);
-            },
+        assert.deepEqual(config.mes.intervals, { station: 17 });
+        assert.equal(Object.hasOwn(config, 'mesTargetSources'), false);
+        assert.equal(Object.hasOwn(config.mes, 'apiGroups'), false);
+        assert.deepEqual(config.lineTargetOverrides, prior.lineTargetOverrides);
+        const verified = new TestDatabase(path.join(folder, 'test.sqlite'));
+        try {
+          assert.equal(
+            verified
+              .prepare(
+                "SELECT count(*) AS n FROM audit_log WHERE action='mes_station_only_configuration' AND username='system'",
+              )
+              .get().n,
+            1,
           );
-          req.on('error', reject);
-          req.write(encoded.subarray(0, split));
-          setTimeout(() => req.end(encoded.subarray(split)), 30);
-        });
-        assert.equal(result.status, 200);
-        assert.equal(result.data.dayTeam, '');
-        assert.equal(result.data.slots[0].issue, issue);
-        assert.equal((await get('2026-11-06')).records[0].slots[0].issue, issue);
+        } finally {
+          verified.close();
+        }
       },
     );
     await t.test(
@@ -431,9 +303,11 @@ test('production API and SQLite persistence', async (t) => {
       async () => {
         let config = await (await client(base + '/api/config')).json();
         config.personnel = [{ id: 'person', name: 'Default Team', job: 'PD', active: true }];
-        config.lineStaffing.CD303 = { day: ['person'], night: ['person'], owners: ['person'] };
-        config.lineTargets.CD303 = 120;
-        config.lineTargets.CD304 = 0;
+        config.lineStaffingOverrides = {
+          ...config.lineStaffingOverrides,
+          CD303: { day: ['person'], night: ['person'], owners: ['person'] },
+        };
+        config.lineTargetOverrides = { ...config.lineTargetOverrides, CD303: 120, CD304: 0 };
         const changed = await request('PUT', '/api/config', config);
         assert.equal(changed.status, 200);
         config = await changed.json();
@@ -466,7 +340,6 @@ test('production API and SQLite persistence', async (t) => {
         }
         const after = await get(pendingDate);
         assert.deepEqual(after.records, before.records);
-        assert.deepEqual(after.rowVersions, before.rowVersions);
         assert.deepEqual(after.activity, before.activity);
         assert.deepEqual(after.defaults, before.defaults);
         const savedCsv = await (

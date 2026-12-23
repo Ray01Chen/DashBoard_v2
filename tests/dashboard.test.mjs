@@ -1,23 +1,73 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { createAuth } from '../auth.mjs';
+import { initializeLegacyAccounts } from '../site-migration.mjs';
 import {
   outputShares,
   sum,
   trendSvg,
   hourlyLabelLayout,
   aggregateMonitorSeries,
+  priceOverview,
 } from '../public/dashboard.js';
-import { translate } from '../public/i18n.js';
+import { locales, translate } from '../public/i18n.js';
 import {
-  boardPage,
   linesForGroup,
   currentScheduleInterval,
   monitoringPeriodState,
   defaultMonitoring,
   migrateRuleControls,
 } from '../public/monitor.js';
+
+test('overview values multiply each model separately and never total an unpriced quantity', () => {
+  const series = [{ id: 'slot', target: 10, actual: 10 }];
+  const lines = [
+    { line: 'A', model: 'One', currentTarget: 10, currentActual: 10, currentGap: 0, series },
+    { line: 'A', model: 'Two', currentTarget: 5, currentActual: 7, currentGap: 2, series: [] },
+  ];
+  const keys = ['currentTarget', 'currentActual', 'currentGap'];
+  assert.deepEqual(priceOverview(lines, keys, { One: 125, Two: 200 }).totals, {
+    currentTarget: 2250n,
+    currentActual: 2650n,
+    currentGap: 400n,
+  });
+  const partial = priceOverview(lines, keys, { Two: 0 });
+  assert.equal(partial.notice, 'pricePartial');
+  assert.equal(partial.lines[1].currentActual, 0n);
+  assert.deepEqual(partial.totals, {
+    currentTarget: null,
+    currentActual: null,
+    currentGap: null,
+  });
+  assert.equal(aggregateMonitorSeries(partial.lines, [])[0].actual, null);
+  assert.equal(priceOverview(lines, keys, {}).notice, 'priceMissing');
+  assert.equal(
+    priceOverview([{ ...lines[0], currentActual: 99999999 }], keys, { One: 99999999999 }).totals
+      .currentActual,
+    9999999899900000001n,
+  );
+  for (const language of locales)
+    for (const key of [
+      'overviewMeasure',
+      'overviewQuantity',
+      'overviewPrice',
+      'pricing',
+      'pricingDesc',
+      'modelPriceUsd',
+      'pricePartial',
+      'priceMissing',
+      'priceEmpty',
+      'errModelPrice',
+      'modelPriceModel',
+      'modelPriceCustom',
+      'modelPriceDeleteConfirm',
+      'modelPriceOverwrite',
+      'role_site_user',
+      'permission_pricing_manage',
+    ])
+      assert.notEqual(translate(language, key), key);
+});
+
 test('monitoring labels distinguish history, future shifts, breaks and active overnight work', () => {
   const c = {
     schedules: {
@@ -76,18 +126,7 @@ test('group filters include all, selected groups and empty groups without droppi
   assert.deepEqual(linesForGroup(config, '', ['Historical']), ['A', 'B', 'C', 'Historical']);
   assert.deepEqual(linesForGroup(config, 'empty'), []);
 });
-test('presentation pages contain at most seven lines and preserve all remaining lines', () => {
-  const lines = Array.from({ length: 16 }, (_, i) => `Line ${i}`);
-  assert.deepEqual(
-    [0, 1, 2].flatMap((page) => boardPage(lines, page).lines),
-    lines,
-  );
-  assert.equal(boardPage(lines, 0).lines.length, 7);
-  assert.equal(boardPage(lines, 2).lines.length, 2);
-  assert.equal(boardPage(lines, 99).page, 2);
-  assert.equal(boardPage(lines, -1).page, 0);
-  assert.deepEqual(boardPage([], 0), { lines: [], page: 0, pages: 1, total: 0 });
-});
+
 test('current interval handles breaks, boundaries, cross-midnight shifts and historical reports', () => {
   const config = {
     schedules: {
@@ -122,7 +161,13 @@ test('compact hourly trends omit axes and expose every interval including blanks
   assert.doesNotMatch(small, /<text|chart-grid/);
   assert.equal([...small.matchAll(/data-trend-tip=/g)].length, 2);
   assert.match(small, /08:00 - 09:00\nTarget: 100\nActual: 90\nBelow target/);
-  assert.match(small, /09:00 - 10:00\nTarget: 100\nActual: —\nAwaiting data/);
+  assert.match(
+    small,
+    /09:00 - 10:00\nTarget: 100\nActual: 0\nNo data received \(counted as 0\)/,
+  );
+  assert.match(small, /data-point-state="missing"/);
+  assert.match(small, /class="trend-actual"[^>]*d="M[^L]+L[^L]+"/);
+  assert.equal(values[1].actual, null, 'Presentation zeros never change source evidence');
   assert.match(small, /point-below/);
   const detailed = trendSvg(values, ctx);
   assert.match(detailed, /<text/);
@@ -135,6 +180,72 @@ test('compact hourly trends omit axes and expose every interval including blanks
     ),
     /<unsafe>/,
   );
+});
+
+test('overview trends never plot or label future actuals, including pre-entered quantities', () => {
+  const ctx = {
+    t: (key) => key,
+    esc: String,
+    number: String,
+    now: 100,
+  };
+  const values = [
+    { slot: { start: '08:00', end: '09:00', startAt: 0 }, target: 100, actual: 20 },
+    { slot: { start: '09:00', end: '10:00', startAt: 100 }, target: 100, actual: 0 },
+    { slot: { start: '10:00', end: '11:00', startAt: 200 }, target: 100, actual: 9999 },
+  ];
+  for (const mini of [true, false]) {
+    const svg = trendSvg(values, ctx, mini);
+    assert.equal((svg.match(/data-trend-tip=/g) || []).length, 2);
+    assert.equal((svg.match(/class="trend-point /g) || []).length, 2);
+    assert.match(svg, /class="trend-actual"[^>]*d="M[^L]+L[^L]+"/);
+    assert.match(svg, /class="trend-target"[^>]*d="M[^L]+L[^L]+L[^L]+"/);
+    assert.ok(!svg.includes('9999'));
+  }
+  assert.equal(values[2].actual, 9999, 'Chart display does not change saved quantities');
+});
+
+test('overview series connect past missing, reported zero and current output across midnight in every size', () => {
+  const base = Date.parse('2026-12-03T23:00:00+07:00');
+  const values = [12, null, 0, 3, 999].map((actual, index) => ({
+    slot: {
+      startAt: base + index * 3600000,
+      start: ['23:00', '00:00', '01:00', '02:00', '03:00'][index],
+      end: '',
+    },
+    actual,
+    target: 20,
+  }));
+  const before = structuredClone(values);
+  for (const language of ['zh', 'en', 'th']) {
+    for (const mini of [true, false]) {
+      for (const width of [280, 700, 1920]) {
+        const svg = trendSvg(
+          values,
+          {
+            t: (key) => translate(language, key),
+            esc: String,
+            number: String,
+            now: base + 3.5 * 3600000,
+            trendSize: { width, height: mini ? 82 : 230 },
+          },
+          mini,
+        );
+        const actual = svg.match(/class="trend-actual"[^>]*d="([^"]*)"/)[1];
+        const target = svg.match(/class="trend-target"[^>]*d="([^"]*)"/)[1];
+        assert.equal((actual.match(/M/g) || []).length, 1);
+        assert.equal((actual.match(/L/g) || []).length, 3);
+        assert.equal((target.match(/L/g) || []).length, 4);
+        assert.equal((svg.match(/data-point-state=/g) || []).length, 4);
+        assert.match(svg, /point-missing/);
+        assert.match(svg, /point-zero/);
+        assert.ok(svg.includes(translate(language, 'trendMissing')));
+        assert.ok(svg.includes(translate(language, 'trendZero')));
+        assert.ok(!svg.includes('999'));
+      }
+    }
+  }
+  assert.deepEqual(values, before);
 });
 
 test('fullscreen trends use their container geometry and retain readable interval labels', () => {
@@ -213,14 +324,14 @@ test('output shares use actual output of the selected lines and preserve missing
 
 test('authentication initialization preserves existing account names, hashes, roles and sessions', () => {
   const db = new DatabaseSync(':memory:');
-  createAuth(db);
+  initializeLegacyAccounts(db);
   db.prepare("UPDATE users SET username='admin' WHERE username='manager'").run();
   db.prepare("UPDATE users SET username='operator' WHERE username='member'").run();
   db.prepare("INSERT INTO sessions VALUES('old-token','admin',?)").run(Date.now() + 100000);
   const accounts = db.prepare('SELECT * FROM users ORDER BY username').all(),
     sessions = db.prepare('SELECT * FROM sessions').all();
-  createAuth(db);
-  createAuth(db);
+  initializeLegacyAccounts(db);
+  initializeLegacyAccounts(db);
   assert.deepEqual(db.prepare('SELECT * FROM users ORDER BY username').all(), accounts);
   assert.deepEqual(db.prepare('SELECT * FROM sessions').all(), sessions);
   db.close();

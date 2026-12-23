@@ -1,42 +1,10 @@
-import { userPermissions, accessError, validSiteId } from './site-access.mjs';
+import { featurePermissionCodes, accessError, validSiteId } from './site-access.mjs';
 import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 
 const lifetime = 8 * 60 * 60 * 1000;
 const attemptWindow = 15 * 60 * 1000;
 const digest = (token) => createHash('sha256').update(token).digest('hex');
 export function createAuth(db) {
-  db.exec(`CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY,role TEXT NOT NULL CHECK(role IN ('admin','operator')),salt TEXT NOT NULL,password_hash TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,username TEXT NOT NULL REFERENCES users(username),expires_at INTEGER NOT NULL);
- CREATE TABLE IF NOT EXISTS login_attempts(key TEXT PRIMARY KEY,attempts INTEGER NOT NULL,started_at INTEGER NOT NULL);
- CREATE INDEX IF NOT EXISTS session_expiration ON sessions(expires_at);
- CREATE INDEX IF NOT EXISTS login_attempt_expiration ON login_attempts(started_at);`);
-  // The emptiness check belongs inside the write transaction. Multiple HTTP workers
-  // can initialize the same fresh database without both trying to seed its accounts.
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
-      const passwords = {
-        manager: process.env.BP_MANAGER_PASSWORD || 'manager',
-        member: process.env.BP_MEMBER_PASSWORD || 'member',
-      };
-      for (const [username, password] of Object.entries(passwords)) {
-        const salt = randomBytes(16).toString('hex'),
-          hash = scryptSync(password, salt, 64).toString('hex');
-        db.prepare('INSERT INTO users(username,role,salt,password_hash) VALUES(?,?,?,?)').run(
-          username,
-          username === 'manager' ? 'admin' : 'operator',
-          salt,
-          hash,
-        );
-      }
-    }
-    // Existing usernames and password hashes are identities, not seed data.
-    // In particular, accounts named admin/operator must never be renamed here.
-    db.exec('COMMIT');
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
   const dummySalt = randomBytes(16).toString('hex'),
     dummyHash = scryptSync(randomBytes(32), dummySalt, 64);
   function tokenOf(req) {
@@ -50,23 +18,26 @@ export function createAuth(db) {
     const rows =
       user.system_role === 'system_admin'
         ? db
-            .prepare('SELECT * FROM sites WHERE is_active=1 ORDER BY site_code COLLATE NOCASE')
-            .all()
+            .prepare(
+              'SELECT s.*,g.permissions FROM sites s LEFT JOIN system_site_grants g ON g.site_id=s.id AND g.user_id=? WHERE s.is_active=1 ORDER BY lower(s.site_code)',
+            )
+            .all(user.id)
         : db
             .prepare(
-              `SELECT s.*,m.role AS site_role,m.permissions FROM sites s JOIN user_sites m ON m.site_id=s.id WHERE m.user_id=? AND s.is_active=1 ORDER BY s.site_code COLLATE NOCASE`,
+              `SELECT s.*,m.role AS site_role,m.permissions FROM sites s JOIN user_sites m ON m.site_id=s.id WHERE m.user_id=? AND s.is_active=1 ORDER BY lower(s.site_code)`,
             )
             .all(user.id);
-    return rows.map((site) => ({
-      id: site.id,
-      site_code: site.site_code,
-      site_name: site.site_name,
-      role: user.system_role === 'system_admin' ? 'site_admin' : site.site_role,
-      permissions:
-        user.system_role === 'system_admin' || site.site_role === 'site_admin'
-          ? [...userPermissions]
-          : JSON.parse(site.permissions),
-    }));
+    return rows.map((site) => {
+      const grants = site.permissions ? JSON.parse(site.permissions) : [];
+      const isSystemAdmin = user.system_role === 'system_admin';
+      return {
+        id: site.id,
+        site_code: site.site_code,
+        site_name: site.site_name,
+        role: isSystemAdmin ? 'site_admin' : site.site_role,
+        permissions: featurePermissionCodes.filter((code) => grants.includes(code)),
+      };
+    });
   }
   function current(req) {
     const token = tokenOf(req);
@@ -84,11 +55,8 @@ export function createAuth(db) {
       username: row.username,
       displayName: row.display_name,
       systemRole: row.system_role,
+      financeAccess: row.system_role === 'system_admin' && row.finance_access === 1,
       siteRole: site?.role || null,
-      role:
-        row.system_role === 'system_admin' || site?.role === 'site_admin'
-          ? 'admin'
-          : 'operator',
       permissions: site?.permissions || [],
       site,
       sites,
@@ -101,6 +69,7 @@ export function createAuth(db) {
     if (
       typeof username !== 'string' ||
       typeof password !== 'string' ||
+      !password.length ||
       username.length > 100 ||
       password.length > 200 ||
       typeof rememberMe !== 'boolean'
@@ -111,9 +80,7 @@ export function createAuth(db) {
     db.prepare('DELETE FROM login_attempts WHERE started_at<=?').run(now - attemptWindow);
     const attempt = db.prepare('SELECT * FROM login_attempts WHERE key=?').get(key);
     if (attempt && attempt.attempts >= 8) return { code: 'errLoginLimit', status: 429 };
-    const user = db
-      .prepare('SELECT * FROM users WHERE username=? COLLATE NOCASE')
-      .get(username);
+    const user = db.prepare('SELECT * FROM users WHERE lower(username)=lower(?)').get(username);
     const candidate = scryptSync(password, user?.salt || dummySalt, 64),
       expected = user ? Buffer.from(user.password_hash, 'hex') : dummyHash;
     if (!timingSafeEqual(candidate, expected) || !user || !user.is_active) {

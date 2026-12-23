@@ -1,10 +1,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { listOrder, byProduction } from '../public/list-order.js';
+import { listOrder, byProduction, sortByName } from '../public/list-order.js';
 import { linePickerGroups, linePickerMarkup } from '../public/line-picker.js';
 import { orderedStationRows } from '../public/production-models.js';
 import { translate } from '../public/i18n.js';
 import { alertReasonText } from '../public/alert-display.js';
+
+test('explicit name sorting is natural, stable, reversible and does not mutate source order', () => {
+  const values = Object.freeze(['Station 10', 'Station 2', 'alpha', 'ALPHA']);
+  assert.deepEqual(sortByName(values, 'en'), ['alpha', 'ALPHA', 'Station 2', 'Station 10']);
+  assert.deepEqual(sortByName(values, 'en', 'desc'), [
+    'Station 10',
+    'Station 2',
+    'alpha',
+    'ALPHA',
+  ]);
+  assert.deepEqual(values, ['Station 10', 'Station 2', 'alpha', 'ALPHA']);
+});
 
 test('default presentation retains API order without alphabetic sorting or mutation', () => {
   const input = Object.freeze(['CD10', 'CD2', 'CD1', 'cd2']);
@@ -47,12 +59,24 @@ test('line/model groups retain source order while station IDs retain configured 
   ];
   const config = { rows };
   assert.deepEqual(
-    byProduction(orderedStationRows(config, [...rows].reverse()), 'en').map((row) => row.id),
+    byProduction(orderedStationRows(config, [...rows].reverse())).map((row) => row.id),
     ['b', 'a', 'c'],
   );
   assert.deepEqual(
     config.rows.map((row) => row.id),
     ['b', 'a', 'c'],
+  );
+});
+test('production units follow the master data line order, unknown lines last', () => {
+  const units = [
+    { line: 'CD3', model: 'M1' },
+    { line: 'CD1', model: 'M2' },
+    { line: 'X9', model: 'M1' },
+    { line: 'CD1', model: 'M1' },
+  ];
+  assert.deepEqual(
+    byProduction(units, ['CD1', 'CD2', 'CD3']).map((unit) => unit.line + '/' + unit.model),
+    ['CD1/M2', 'CD1/M1', 'CD3/M1', 'X9/M1'],
   );
 });
 test('editing a sorted catalog resolves original indexes rather than display positions', () => {
@@ -76,7 +100,7 @@ test('line groups use current configuration, exclude retired members and include
     },
   };
   assert.deepEqual(
-    linePickerGroups(config, 'en').map((group) => [group.id, group.lines]),
+    linePickerGroups(config).map((group) => [group.id, group.lines]),
     [
       ['group:ten', ['CD10']],
       ['group:two', ['CD2']],
@@ -84,7 +108,7 @@ test('line groups use current configuration, exclude retired members and include
     ],
   );
   config.lines.push('CD3');
-  assert.deepEqual(linePickerGroups(config, 'en').at(-1).lines, ['CD1', 'CD3']);
+  assert.deepEqual(linePickerGroups(config).at(-1).lines, ['CD1', 'CD3']);
   const markup = linePickerMarkup(config, ['CD2'], {
     t: (key, params) => translate('en', key, params),
     esc: String,

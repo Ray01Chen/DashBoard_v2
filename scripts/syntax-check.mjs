@@ -1,4 +1,4 @@
-/** Parse source files without importing them: importing the server starts SQLite. */
+/** Parse source files without importing them: importing the server opens PostgreSQL. */
 import { readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

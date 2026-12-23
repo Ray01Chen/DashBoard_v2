@@ -41,7 +41,6 @@ body h3 {
 }
 body .panel,
 body .filter-bar,
-body .detail-filters,
 body .group-summary,
 body .settings-notice,
 body .page-heading {
@@ -82,7 +81,6 @@ body .form-hint {
 body .button,
 body .icon-button,
 body .segmented,
-body .metric-scope-buttons,
 body .board-display-options summary {
   border-radius: var(--ui-radius-sm);
 }
@@ -107,7 +105,7 @@ body .icon-button:hover:not(:disabled) {
 body .button.primary:hover:not(:disabled) {
   background: var(--primary-dark);
 }
-body input:not([type='checkbox']):not([data-entry-field]),
+body input:not([type='checkbox']),
 body select,
 body textarea {
   border-color: var(--ui-border);
@@ -150,32 +148,11 @@ body dialog::backdrop {
   background: #14263c61;
   backdrop-filter: blur(3px);
 }
-body .entry-unified,
-body .entry-issue-dialog,
-body .entry-import-dialog,
-body .entry-bulk-dialog {
-  border-color: var(--ui-border);
-  border-radius: var(--ui-radius);
-}
-body .entry-command-bar,
-body .entry-matrix thead th {
-  background: var(--tint);
-}
-body .entry-scope-buttons,
-body .entry-view-controls {
-  border-radius: var(--ui-radius-sm);
-}
-body .entry-matrix input {
-  border-radius: 4px;
-}
-body .empty-cell,
-body .entry-empty,
-body .empty-chart {
+body .empty-cell {
   color: var(--muted);
   border-radius: var(--ui-radius);
 }
-body .error-banner,
-body .form-error {
+body .error-banner {
   border-radius: var(--ui-radius-sm);
   border-color: #f0b4c0;
   color: #a91b35;
@@ -191,10 +168,6 @@ body .group-settings,
 body .help-topic {
   border-radius: 10px;
   border-color: var(--ui-border);
-}
-body .schedule-item.is-break {
-  background: #f1f5f9;
-  border-color: #cdd6e1;
 }
 body .line-modal-header {
   background: var(--tint);
@@ -233,39 +206,7 @@ body[data-page='overview'] #line-dashboard {
   flex-direction: column;
   position: relative;
 }
-body[data-page='overview'] .overview-tools {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  margin: 0 0 5px;
-}
-#line-dashboard .overview-tools > .group-tabs {
-  display: flex;
-  flex: 1 1 220px;
-  flex-wrap: wrap;
-  min-height: 32px;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-}
-#overview-operations {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-left: auto;
-}
-#overview-operations > .button,
-#overview-operations > .board-display-options > summary {
-  min-height: 34px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 6px 10px;
-}
+
 #metric-scope-controls {
   margin-left: auto;
   flex: none;
@@ -294,12 +235,7 @@ body .group-tabs button.selected {
   border-color: var(--primary);
   color: var(--primary-dark);
 }
-body[data-page='overview'] .monitor-summary {
-  order: 2;
-  min-height: 30px;
-  margin: 0 0 4px;
-  gap: 10px;
-}
+
 body[data-page='overview'] .dashboard-top-charts {
   order: 5;
   margin: 0;
@@ -308,39 +244,7 @@ body[data-page='overview'] .monitor-hint {
   order: 6;
   font-size: 11px;
 }
-body[data-page='overview'] #alert-summary {
-  display: none;
-}
-.status-filters {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-right: auto;
-}
-.status-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  padding: 6px 8px;
-  border-radius: 5px 5px 0 0;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.status-filter b {
-  font-variant-numeric: tabular-nums;
-  background: var(--tint);
-  border-radius: 5px;
-  padding: 0 4px;
-}
-.status-filter[aria-pressed='true'] {
-  border-bottom-color: currentColor;
-  background: var(--soft);
-}
+
 .filter-all {
   color: var(--primary-dark);
 }
@@ -367,24 +271,7 @@ body[data-page='overview'] #alert-summary {
   padding: 4px 12px;
   min-height: 40px;
 }
-#line-dashboard #group-summary .group-heading {
-  min-width: 130px;
-}
-#line-dashboard #group-summary .group-heading > div {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-#line-dashboard #group-summary .group-heading small {
-  display: inline;
-  font-size: 11px;
-  line-height: 1.2;
-}
-#line-dashboard #group-summary .group-heading h2 {
-  font-size: 14px;
-  margin: 0;
-}
+
 #line-dashboard #group-summary .group-summary-values {
   display: flex;
   flex-wrap: wrap;
@@ -408,9 +295,7 @@ body[data-page='overview'] #alert-summary {
   font-size: 18px;
   line-height: 1;
 }
-#line-dashboard #group-summary .current-interval {
-  font-size: 11px;
-}
+
 body #setup-progress {
   padding: 10px 16px;
   margin: 0 0 10px;
@@ -459,8 +344,7 @@ body .setup-footer strong {
 body .setup-footer #settings-save-status {
   font-size: 11px;
 }
-body .segmented .selected,
-body .metric-scope-buttons button[aria-pressed='true'] {
+body .segmented .selected {
   background: var(--primary-dark);
   color: white;
 }
@@ -578,9 +462,334 @@ body textarea:focus-visible {
 .schedule-save-state[data-unsaved='true'] {
   color: var(--warning);
 }
+.schedule-apply {
+  min-width: 0;
+}
+.schedule-apply-actions {
+  margin-top: 16px;
+}
+.schedule-save-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding-top: 16px;
+  margin-top: 16px;
+  border-top: 1px solid var(--ui-border);
+}
+.schedule-apply > .form-hint {
+  margin: 12px 0 0;
+  max-width: 70ch;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.staff-profile-choice {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-border);
+}
+.line-configuration {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.line-editor-state {
+  color: var(--muted);
+  font-size: 12px;
+}
+.line-editor-state[data-draft='true'] {
+  color: var(--primary);
+}
+#settings-save-status[data-state='error'] {
+  color: var(--danger, #b42318);
+}
+.line-config-section {
+  display: grid;
+  gap: 14px;
+  padding: 24px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius);
+  background: var(--surface);
+  min-width: 0;
+}
+.line-setup-fields {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(140px, 0.7fr) minmax(220px, 1.3fr);
+  align-items: start;
+  gap: 16px;
+}
+.line-setup-fields > label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+}
+.line-configuration :is(input, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ui-control-height);
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 400;
+}
+.line-configuration input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.line-configuration input:user-invalid {
+  border-color: var(--danger, #b42318);
+}
+.search-select {
+  min-width: 0;
+}
+.search-select-control {
+  display: flex;
+  position: relative;
+  min-width: 0;
+}
+.line-configuration .search-select-control input {
+  padding-right: 32px;
+}
+.search-select-control input[readonly] {
+  cursor: pointer;
+}
+.search-select-control:focus-within {
+  border-radius: 6px;
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.line-configuration .search-select-control input:focus-visible {
+  outline: none;
+}
+.search-select-toggle {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  bottom: 1px;
+  width: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 0 5px 5px 0;
+  background: var(--surface);
+  color: var(--primary);
+  cursor: pointer;
+  font-size: 18px;
+}
+.search-select-menu {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 6px 24px #19365326;
+  font: inherit;
+  color-scheme: light;
+}
+.search-select-menu [data-search-option] {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.search-select-menu [data-search-option]:is(:hover, [data-active]) {
+  background: var(--soft);
+  color: var(--primary-dark);
+}
+.search-select-menu [aria-selected='true'] {
+  color: var(--primary-dark);
+  font-weight: 600;
+}
+.search-select-empty {
+  margin: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: normal;
+}
+.search-select-menu [hidden] {
+  display: none;
+}
+.line-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.line-section-heading h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.line-output-setting {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+}
+.line-output-state {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.line-configuration .form-hint {
+  margin: 0;
+}
+.line-target-preview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.line-target-preview > div {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: var(--soft);
+  font-size: 12px;
+}
+.line-target-preview b {
+  font-size: 14px;
+}
+.line-people-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.line-people-summary span {
+  overflow-wrap: anywhere;
+}
+.line-people-summary b {
+  font-weight: 500;
+  color: var(--muted);
+}
+.line-group-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.line-group-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.line-group-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 11px;
+}
+.line-group-badge.output {
+  color: var(--primary-dark);
+}
+[data-station-business-detail] {
+  min-width: 0;
+  padding: 16px;
+}
+[data-station-business-detail] h3 {
+  margin: 0 0 12px;
+  font-size: 14px;
+}
+[data-station-business-detail] .table-scroll {
+  margin-bottom: 12px;
+}
+[data-station-business-detail] .button + .button {
+  margin-left: 8px;
+}
+@media (max-width: 1050px) {
+  .line-setup-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .line-output-setting {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 780px) {
+  .line-config-section {
+    padding: 16px;
+  }
+  .line-setup-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .line-target-preview {
+    gap: 8px;
+  }
+  .line-target-preview > div {
+    padding: 10px;
+  }
+  .line-target-preview span {
+    overflow-wrap: anywhere;
+  }
+}
+.list-sort-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+.list-sort-controls .button {
+  padding: 6px 10px;
+  min-height: 34px;
+  font-size: 12px;
+}
+.list-sort-controls [aria-pressed='true'] {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--tint);
+}
+.mes-sync-status {
+  font-weight: 600;
+}
+.mes-sync-status.is-error {
+  color: var(--danger, #b42318);
+}
+.mes-sync-status.is-success {
+  color: var(--success, #167344);
+}
+.catalog-item small {
+  font-size: 11px;
+  color: var(--muted);
+}
 @keyframes reference-frame-pulse {
+  0%,
+  100% {
+    border-color: var(--card-tone);
+    box-shadow: inset 0 0 0 1px var(--card-tone);
+  }
   50% {
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--card-tone) 22%, transparent);
+    border-color: transparent;
+    box-shadow: inset 0 0 0 1px transparent;
   }
 }
 @media (max-width: 780px) {
@@ -597,11 +806,7 @@ body textarea:focus-visible {
     display: grid;
     gap: 3px;
   }
-  #line-dashboard #group-summary .current-interval {
-    flex-basis: 100%;
-    width: 100%;
-    text-align: left;
-  }
+
   body main {
     padding: 12px;
   }
@@ -620,23 +825,9 @@ body textarea:focus-visible {
     flex-wrap: wrap;
     gap: 6px;
   }
-  body[data-page='overview'] .filter-separator {
-    display: none;
-  }
+
   body[data-page='overview'] .group-summary {
     order: 2;
-  }
-  body[data-page='overview'] .monitor-summary {
-    order: 3;
-    flex-wrap: wrap;
-  }
-  .status-filter {
-    font-size: 11px;
-    padding: 5px;
-  }
-  .status-filters {
-    gap: 2px;
-    width: 100%;
   }
 }
 /* Navigation keeps one saved desktop preference; small/fullscreen views use
@@ -876,7 +1067,7 @@ body.fullscreen-board #main {
   z-index: 60;
 }
 body.navigation-open {
-  overflow: hidden;
+  overflow: auto;
 }
 body.fullscreen-board {
   --navigation-offset: 0px;
@@ -938,48 +1129,19 @@ body.navigation-open #sidebar {
 #line-dashboard {
   container: monitoring / inline-size;
 }
-#board-pagination[hidden] {
-  display: none;
-}
-#line-dashboard #board-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-height: 30px;
-  margin: 6px 0;
-  order: 4;
-}
-#line-dashboard #board-pagination > div {
-  display: flex;
-  gap: 8px;
-}
-/* The stable viewport clips only composed page transitions, not information
- * within a settled page. The snapshot is inert and never joins data updates. */
+
 #line-dashboard .monitor-card-viewport {
   position: relative;
   min-width: 0;
   order: 3;
-  overflow: hidden;
+  overflow: hidden auto;
 }
-#line-dashboard .monitor-card-viewport.is-page-moving {
-  isolation: isolate;
-}
-#line-dashboard .carousel-snapshot {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-}
-#line-dashboard .is-page-moving :is(#line-cards, .carousel-snapshot) {
-  will-change: transform, opacity;
-}
-#line-dashboard :is(#line-cards, .carousel-snapshot) {
-  display: flex;
-  flex-direction: column;
-  --monitor-row-height: 92px;
-  --monitor-card-columns: minmax(118px, 0.85fr) minmax(126px, 0.8fr) minmax(248px, 1.35fr)
-    minmax(180px, 1.6fr) minmax(220px, 1.6fr) 44px;
+#line-dashboard #line-cards {
+  display: grid;
+  grid-template-columns: repeat(var(--monitor-card-count, 2), minmax(0, 1fr));
+  align-content: start;
+  --monitor-row-height: 128px;
+  --monitor-card-columns: minmax(104px, 0.8fr) minmax(0, 2.7fr) minmax(64px, 0.8fr) 24px;
   gap: 6px;
   height: auto;
   max-height: none;
@@ -988,18 +1150,28 @@ body.navigation-open #sidebar {
   order: 3;
   scroll-margin-top: 80px;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card {
+#line-dashboard #line-cards:not(:has(.line-card)) {
+  display: block;
+}
+
+#line-dashboard #group-summary .refresh-interval {
+  margin: 0;
+  white-space: nowrap;
+}
+
+#line-dashboard #line-cards .line-card {
   --card-tone: var(--neutral);
   --card-tint: var(--surface);
   display: grid;
   grid-template-columns: var(--monitor-card-columns);
-  grid-template-areas: 'identity health metrics trend reason expand';
-  grid-template-rows: auto;
+  grid-template-areas: 'identity metrics trend expand' 'reason reason reason expand';
+  grid-template-rows: minmax(0, 1fr) 26px;
   align-items: center;
   gap: 6px 8px;
   padding: 6px 10px;
   height: var(--monitor-row-height);
   min-height: 0;
+  min-width: 0;
   max-height: none;
   flex: none;
   margin: 0;
@@ -1010,19 +1182,23 @@ body.navigation-open #sidebar {
   cursor: pointer;
   text-align: left;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .alarm-red {
+#line-dashboard #line-cards .alarm-red {
   --card-tone: var(--critical);
   --card-tint: var(--critical-soft);
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .alarm-yellow {
+#line-dashboard #line-cards .alarm-yellow {
   --card-tone: var(--warning-line);
   --card-tint: var(--warning-soft);
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .alarm-green {
+#line-dashboard #line-cards .alarm-green {
   --card-tone: var(--success);
   --card-tint: var(--success-soft);
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-top {
+#line-dashboard #line-cards :is(.alarm-blue, .alarm-purple) {
+  --card-tone: var(--alarm-color);
+  --card-tint: color-mix(in srgb, var(--alarm-color) 6%, var(--surface));
+}
+#line-dashboard #line-cards .line-card-top {
   grid-area: identity;
   display: flex;
   flex-direction: column;
@@ -1033,7 +1209,7 @@ body.navigation-open #sidebar {
   padding: 0;
   min-width: 0;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-identity-open {
+#line-dashboard #line-cards .line-identity-open {
   border: 0;
   background: none;
   padding: 0;
@@ -1041,13 +1217,13 @@ body.navigation-open #sidebar {
   text-align: left;
   min-width: 0;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .production-identity {
+#line-dashboard #line-cards .production-identity {
   display: grid;
   grid-template-rows: 24px 32px;
   gap: 2px;
   min-width: 0;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .production-line {
+#line-dashboard #line-cards .production-line {
   color: var(--ink);
   font-size: 21px;
   font-weight: 750;
@@ -1056,7 +1232,7 @@ body.navigation-open #sidebar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .production-model {
+#line-dashboard #line-cards .production-model {
   display: block;
   overflow: hidden;
   max-height: 32px;
@@ -1065,13 +1241,14 @@ body.navigation-open #sidebar {
   line-height: 1.2;
   white-space: nowrap;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .production-model-main,
-#line-dashboard :is(#line-cards, .carousel-snapshot) .production-model-suffix {
+#line-dashboard #line-cards .production-model-main,
+#line-dashboard #line-cards .production-model-suffix {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-source {
+#line-dashboard #line-cards .line-source,
+#line-dashboard #line-cards .line-unit {
   display: block;
   align-self: stretch;
   width: auto;
@@ -1083,48 +1260,24 @@ body.navigation-open #sidebar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-health {
-  grid-area: health;
-  display: grid;
-  grid-template-rows: 24px 24px 17px;
-  gap: 4px;
-  justify-items: start;
-  min-width: 0;
-  align-self: center;
-}
-.line-severity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-#line-dashboard :is(#line-cards, .carousel-snapshot) .signal-lamp {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  min-width: 14px;
-  flex: 0 0 14px;
-  border: 0;
-  border-radius: 50%;
-  margin: 0 4px;
-}
-#line-dashboard :is(#line-cards, .carousel-snapshot) .lamp-red {
+
+#line-dashboard #line-cards .lamp-red {
   background: var(--critical);
   box-shadow: 0 0 0 4px #fce0e7;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .lamp-yellow {
+#line-dashboard #line-cards .lamp-yellow {
   background: var(--warning-line);
   box-shadow: 0 0 0 4px #fff0c8;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .lamp-green {
+#line-dashboard #line-cards .lamp-green {
   background: var(--success);
   box-shadow: 0 0 0 4px #daefdf;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .lamp-neutral {
+#line-dashboard #line-cards .lamp-neutral {
   background: var(--neutral);
   box-shadow: 0 0 0 4px #eaf0f6;
 }
-.severity-badge,
-.production-state {
+.severity-badge {
   display: inline-flex;
   align-items: center;
   border-radius: 16px;
@@ -1147,55 +1300,24 @@ body.navigation-open #sidebar {
   background: var(--success);
 }
 .severity-noData,
-.severity-disabled,
-.production-state {
+.severity-disabled {
   color: #475a70;
   background: #e9eef4;
 }
-.state-producing,
-.time-pill.state-producing {
+.state-producing {
   color: #195c32;
   background: #ddf2df;
 }
-.state-onBreak,
-.time-pill.state-onBreak {
+.state-onBreak {
   color: #07548b;
   background: #dff0ff;
 }
-.production-state {
-  gap: 5px;
-}
-.production-state::before {
-  content: '◷';
-}
-.production-state.state-producing::before {
-  content: '';
-  width: 8px;
-  height: 10px;
-  background: currentColor;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-}
-.production-state.state-onBreak::before {
-  content: '';
-  width: 8px;
-  height: 10px;
-  background: linear-gradient(
-    to right,
-    currentColor 0 32%,
-    transparent 32% 68%,
-    currentColor 68%
-  );
-}
-.health-period {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.3;
-}
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values {
+
+#line-dashboard #line-cards .line-card-values {
   grid-area: metrics;
   display: grid;
   text-align: right;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 1.1fr) minmax(0, 1.3fr);
+  grid-template-columns: repeat(3, minmax(0, 0.9fr)) minmax(0, 1.5fr);
   align-self: center;
   gap: 6px;
   margin: 0;
@@ -1203,7 +1325,7 @@ body.navigation-open #sidebar {
   border-left: 1px solid var(--ui-border);
   min-width: 0;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values > span {
+#line-dashboard #line-cards .line-card-values > span {
   display: grid;
   min-width: 0;
   width: auto;
@@ -1213,7 +1335,7 @@ body.navigation-open #sidebar {
   padding: 0;
   border: 0;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values small {
+#line-dashboard #line-cards .line-card-values small {
   color: var(--ink);
   font-size: 12px;
   line-height: 1.35;
@@ -1222,7 +1344,7 @@ body.navigation-open #sidebar {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values b {
+#line-dashboard #line-cards .line-card-values b {
   color: var(--ink);
   font-size: 22px;
   font-variant-numeric: tabular-nums lining-nums;
@@ -1236,19 +1358,19 @@ body.navigation-open #sidebar {
   overflow: visible;
   max-width: none;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values .negative {
+#line-dashboard #line-cards .line-card-values .negative {
   color: var(--critical);
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values .positive {
+#line-dashboard #line-cards .line-card-values .positive {
   color: var(--success);
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values .warning-value {
+#line-dashboard #line-cards .line-card-values .warning-value {
   color: var(--warning);
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values .unknown {
+#line-dashboard #line-cards .line-card-values .unknown {
   color: var(--neutral);
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-trend {
+#line-dashboard #line-cards .line-trend {
   grid-area: trend;
   height: 62px;
   min-width: 0;
@@ -1258,33 +1380,23 @@ body.navigation-open #sidebar {
   align-self: center;
   overflow: hidden;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .mini-trend {
+#line-dashboard #line-cards .mini-trend {
   display: block;
   width: 100%;
   height: 100%;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .trend-target {
+#line-dashboard #line-cards .trend-target {
   stroke: var(--primary-dark);
   opacity: 0.65;
   stroke-width: 1.8;
   stroke-dasharray: 5 4;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .trend-actual {
+#line-dashboard #line-cards .trend-actual {
   stroke: var(--primary);
   stroke-width: 2.2;
 }
-.time-pill {
-  display: inline-block;
-  border-radius: 14px;
-  padding: 3px 8px;
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.3;
-  background: #eaf0f6;
-  color: var(--ink);
-  white-space: normal;
-}
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-status {
+
+#line-dashboard #line-cards .line-card-status {
   grid-area: reason;
   height: 64px;
   display: grid;
@@ -1300,7 +1412,77 @@ body.navigation-open #sidebar {
   font-size: 13px;
   line-height: 1.35;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) [data-card-reason] {
+/* Issue icons first, then names; icons never shrink or clip, names truncate. */
+#line-dashboard #line-cards .line-card-personnel,
+body.fullscreen-board #line-dashboard #line-cards .line-card-personnel {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  height: 30px;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+  text-align: left;
+  overflow: hidden;
+  font-size: 12px;
+}
+#line-dashboard #line-cards .line-card-personnel > .overview-issue-icons {
+  flex: none;
+  order: -1;
+  margin: 0;
+}
+/* Long rosters scroll sideways inside the fixed row; the icons stay put. */
+#line-dashboard #line-cards .line-card-personnel > .overview-personnel-names {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  margin: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  line-height: 24px;
+  scrollbar-width: thin;
+}
+#line-dashboard #line-cards .line-card-personnel .personnel-person {
+  display: inline;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.shift-people {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.shift-people > strong {
+  color: var(--muted);
+  flex: none;
+  font-size: 11px;
+}
+.personnel-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  min-width: 0;
+}
+.personnel-person {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.personnel-job {
+  color: var(--muted);
+}
+.line-modal-personnel {
+  margin-top: 8px;
+  display: grid;
+  gap: 6px;
+}
+#line-dashboard #line-cards [data-card-reason] {
   align-self: start;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -1311,49 +1493,22 @@ body.navigation-open #sidebar {
   color: var(--card-tone);
   font-weight: 550;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .alarm-yellow [data-card-reason] {
+#line-dashboard #line-cards .alarm-yellow [data-card-reason] {
   color: var(--warning);
 }
-.card-period-summary {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.reason-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  justify-content: flex-end;
-}
-.reason-controls output {
-  font-size: 12px;
-  color: var(--muted);
-}
-.reason-step {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  border-radius: 6px;
-}
-.reason-step:hover {
-  background: var(--soft);
-}
-#line-dashboard :is(#line-cards, .carousel-snapshot) .card-reason-toggle {
+
+#line-dashboard #line-cards .card-reason-toggle {
   grid-area: expand;
   width: 24px;
   height: 28px;
   padding: 5px;
   align-self: center;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .card-expanded-details {
+#line-dashboard #line-cards .line-card-actions {
+  grid-area: expand;
+  align-self: center;
+}
+#line-dashboard #line-cards .card-expanded-details {
   grid-column: 1 / -1;
   width: 100%;
   min-width: 0;
@@ -1368,14 +1523,19 @@ body.navigation-open #sidebar {
   padding-left: 18px;
   margin: 6px 0;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .line-card.is-expanded {
+#line-dashboard #line-cards .line-card.is-expanded {
   height: auto;
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .is-expanded .card-reason-toggle {
+#line-dashboard #line-cards .is-expanded .card-reason-toggle {
   transform: rotate(180deg);
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) .blinking-frame {
-  animation-name: reference-frame-pulse;
+#line-dashboard #line-cards .blinking-frame {
+  animation: reference-frame-pulse 1.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  #line-dashboard #line-cards .blinking-frame {
+    animation: none;
+  }
 }
 .positive {
   color: var(--success);
@@ -1398,72 +1558,59 @@ body.navigation-open #sidebar {
   margin: 0;
   font-weight: 650;
 }
-/* Numeric layout is decided for the entire card list, never by one row's
- * values. The original trend track is retained; narrow numeric tracks get two
- * rows and a shared minimum height instead of borrowing chart width. */
-@container monitoring (min-width: 1066px) and (max-width: 1779px) {
-  #line-dashboard :is(#line-cards, .carousel-snapshot) {
-    --monitor-row-height: 106px;
-  }
-  #line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
+/* Personnel share the full footer width. Narrow cards stack the trend rather
+ * than reserving an empty staff column or squeezing the numeric metrics. */
 @container monitoring (max-width: 1065px) {
-  #line-dashboard :is(#line-cards, .carousel-snapshot) {
-    --monitor-row-height: 176px;
-    --monitor-card-columns: 130px 136px minmax(0, 1fr) 44px;
+  #line-dashboard #line-cards {
+    --monitor-row-height: 184px;
+    --monitor-card-columns: 130px minmax(0, 1fr) 32px;
   }
-  #line-dashboard :is(#line-cards, .carousel-snapshot) .line-card {
-    grid-template-areas: 'identity health metrics expand' 'trend trend reason expand';
+  #line-dashboard #line-cards .line-card {
+    grid-template-areas: 'identity metrics expand' 'trend trend expand' 'reason reason expand';
+    grid-template-rows: minmax(0, 1fr) 52px 26px;
   }
-  #line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values {
+  #line-dashboard #line-cards .line-card-values {
     border: 0;
     padding: 0;
   }
-  #line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-status {
+  #line-dashboard #line-cards .line-card-status {
     border: 0;
     padding: 0;
   }
 }
-@container monitoring (max-width: 620px) {
-  #line-dashboard :is(#line-cards, .carousel-snapshot) {
-    --monitor-row-height: 300px;
-    --monitor-card-columns: minmax(0, 1fr) minmax(0, 1fr) 44px;
+@container monitoring (max-width: 960px) {
+  #line-dashboard #line-cards {
+    --monitor-row-height: 234px;
+    --monitor-card-columns: minmax(0, 1fr) 32px;
   }
-  #line-dashboard :is(#line-cards, .carousel-snapshot) .line-card {
-    grid-template-areas: 'identity health expand' 'metrics metrics metrics' 'trend trend trend' 'reason reason reason';
+  #line-dashboard #line-cards .line-card {
+    grid-template-areas: 'identity expand' 'metrics metrics' 'trend trend' 'reason reason';
+    grid-template-rows: minmax(0, 1fr) auto 52px 26px;
   }
-  #line-dashboard :is(#line-cards, .carousel-snapshot) .line-trend {
+  #line-dashboard #line-cards .line-trend {
     height: 44px;
   }
 }
 
-@container monitoring (min-width: 621px) and (max-width: 665px) {
-  #line-dashboard :is(#line-cards, .carousel-snapshot) {
-    --monitor-row-height: 186px;
+@container monitoring (max-width: 720px) {
+  #line-dashboard #line-cards {
+    --monitor-row-height: 274px;
   }
-  #line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values {
+  #line-dashboard #line-cards .line-card-values,
+  body.fullscreen-board #line-dashboard #line-cards .line-card-values {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
-@container monitoring (max-width: 351px) {
-  #line-dashboard :is(#line-cards, .carousel-snapshot) {
-    --monitor-row-height: 340px;
+  #line-dashboard #line-cards .line-card-values > span {
+    grid-template-rows: minmax(16px, auto) 25px;
   }
-  #line-dashboard :is(#line-cards, .carousel-snapshot) .line-card-values {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  #line-dashboard #line-cards .line-card-values small {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
-#line-dashboard :is(#line-cards, .carousel-snapshot) :is(.severity-badge, .production-state) {
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* Fullscreen is a viewport-sized grid. The flexible cards track is measured by
- * fitMonitorPage; controls, pager and optional charts have explicit budgets.
- * Reserving the pager track even for one page prevents capacity oscillation. */
+
+/* Fullscreen reserves five card rows in two columns. Additional rows scroll
+ * within the card region; charts and controls keep their own readable space. */
 html:fullscreen {
   overflow: hidden;
 }
@@ -1528,13 +1675,13 @@ body.fullscreen-board .filter-bar input {
 }
 body.fullscreen-board #line-dashboard {
   height: auto;
-  min-height: 0;
+  min-height: 320px;
   flex: 1;
   margin: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto auto auto minmax(0, 1fr) 30px auto;
-  grid-template-areas: 'tools' 'summary' 'alerts' 'cards' 'pager' 'charts';
+  grid-template-rows: auto minmax(150px, 1fr) auto;
+  grid-template-areas: 'summary' 'cards' 'charts';
   gap: 4px 8px;
 }
 body.fullscreen-board #line-dashboard > .group-tabs {
@@ -1544,79 +1691,91 @@ body.fullscreen-board #line-dashboard > .group-tabs {
   padding: 0;
   flex-wrap: wrap;
 }
-body.fullscreen-board .board-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  grid-area: tools;
-  margin: 0;
-  min-height: 30px;
-}
 
-body.fullscreen-board .board-actions {
-  margin: 0;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-body.fullscreen-board .board-actions .button,
-body.fullscreen-board .board-actions summary {
-  min-height: 30px;
-  padding: 4px 8px;
-}
 body.fullscreen-board #group-summary {
   grid-area: summary;
   min-height: 30px;
   margin: 0;
   padding: 4px 10px;
 }
-body.fullscreen-board .monitor-summary {
-  grid-area: alerts;
-  margin: 0;
-  min-height: 30px;
-  gap: 8px;
-}
-body.fullscreen-board .monitor-summary .button {
-  min-height: 28px;
-  padding: 3px 8px;
-}
+
 body.fullscreen-board #line-dashboard .monitor-card-viewport {
   grid-area: cards;
   min-height: 0;
   height: 100%;
-  align-self: stretch;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
-body.fullscreen-board #line-dashboard :is(#line-cards, .carousel-snapshot) {
+body.fullscreen-board #line-dashboard #line-cards {
   min-height: 0;
-  height: 100%;
   margin: 0;
-  gap: 6px;
-  overflow: hidden;
+}
+body.fullscreen-board #line-dashboard #line-cards .line-card {
+  min-height: 100px;
+  padding: 5px 8px;
+  gap: 3px 6px;
   align-self: stretch;
 }
-body.fullscreen-board #line-dashboard :is(#line-cards, .carousel-snapshot) .line-card {
-  /* Capacity uses the unchanged minimum; actual rows share the free space.
-   * This prevents small final pages from reducing the next page's capacity. */
-  height: auto;
-  min-height: var(--monitor-row-height);
-  flex: 1 1 0;
+body.fullscreen-board #line-dashboard #line-cards .production-identity {
+  grid-template-rows: 22px 16px;
 }
-body.fullscreen-board #line-dashboard #board-pagination {
-  grid-area: pager;
-  margin: 0;
-  min-height: 30px;
-  font-size: 12px;
+body.fullscreen-board #line-dashboard #line-cards .production-line {
+  font-size: 18px;
 }
-body.fullscreen-board #board-pagination.single-page {
-  visibility: hidden;
+body.fullscreen-board #line-dashboard #line-cards .production-model {
+  max-height: 16px;
+  font-size: 11px;
 }
-body.fullscreen-board #board-pagination button {
-  min-height: 28px;
+body.fullscreen-board #line-dashboard #line-cards .production-model-main,
+body.fullscreen-board #line-dashboard #line-cards .production-model-suffix {
+  display: inline;
+}
+body.fullscreen-board #line-dashboard #line-cards .line-source,
+body.fullscreen-board #line-dashboard #line-cards .line-unit {
+  font-size: 11px;
+  line-height: 14px;
+}
+
+body.fullscreen-board #line-dashboard #line-cards .line-card-values {
+  gap: 4px;
+  grid-template-columns: repeat(3, minmax(0, 0.9fr)) minmax(0, 1.5fr);
+}
+body.fullscreen-board #line-dashboard #line-cards .line-card-values b {
+  font-size: 18px;
+}
+body.fullscreen-board #line-dashboard #line-cards .line-trend {
+  height: 48px;
+  min-height: 0;
+}
+body.fullscreen-board #line-dashboard #line-cards .line-card-status {
+  display: flex;
+  align-items: center;
   height: 28px;
-  padding: 3px 8px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  font-size: 11px;
 }
-body.fullscreen-board #board-pagination .icon-button {
-  width: 28px;
+body.fullscreen-board #line-dashboard #line-cards [data-card-reason] {
+  display: block;
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+body.fullscreen-board #line-dashboard #line-cards .line-card.is-expanded {
+  grid-template-rows: 54px 28px minmax(0, 1fr);
+  height: 100%;
+  min-height: 300px;
+}
+body.fullscreen-board #line-dashboard #line-cards .is-expanded .card-expanded-details {
+  min-height: 0;
+  overflow: auto;
+}
+body.fullscreen-board #line-dashboard #line-cards .line-card-personnel {
+  display: flex;
+  text-align: left;
 }
 body.fullscreen-board #line-dashboard .dashboard-top-charts {
   grid-area: charts;
@@ -1718,8 +1877,8 @@ body.fullscreen-board .page-footer {
 @media (max-width: 700px) {
   body.fullscreen-board #line-dashboard {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto auto minmax(0, 1fr) 30px auto;
-    grid-template-areas: 'tools' 'summary' 'alerts' 'cards' 'pager' 'charts';
+    grid-template-rows: auto minmax(150px, 1fr) auto;
+    grid-template-areas: 'summary' 'cards' 'charts';
   }
   body.fullscreen-board #line-dashboard .dashboard-top-charts {
     grid-template-columns: minmax(0, 1fr);
@@ -1738,8 +1897,38 @@ body.fullscreen-board .page-footer {
 }
 
 @container monitoring (min-width: 1066px) {
-  body.fullscreen-board #line-dashboard :is(#line-cards, .carousel-snapshot) .line-trend {
-    height: clamp(62px, 50%, 104px);
+  /* Left: line and model, vertically centred. Right: metrics on the top third,
+     the full-width hourly trend on the lower two thirds. */
+  #line-dashboard #line-cards {
+    --monitor-row-height: 150px;
+    --monitor-card-columns: minmax(120px, 0.85fr) minmax(0, 3fr) 24px;
+  }
+  #line-dashboard #line-cards .line-card,
+  body.fullscreen-board #line-dashboard #line-cards .line-card {
+    grid-template-areas: 'identity metrics expand' 'identity trend expand' 'reason reason expand';
+    grid-template-rows: 30px minmax(0, 1fr) 30px;
+    align-items: stretch;
+  }
+  #line-dashboard #line-cards .line-card-top {
+    align-self: center;
+  }
+  #line-dashboard #line-cards .line-card-values,
+  body.fullscreen-board #line-dashboard #line-cards .line-card-values {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    padding: 0 0 0 12px;
+  }
+  #line-dashboard #line-cards .line-card-values b,
+  body.fullscreen-board #line-dashboard #line-cards .line-card-values b {
+    font-size: 22px;
+  }
+  #line-dashboard #line-cards .line-trend,
+  body.fullscreen-board #line-dashboard #line-cards .line-trend {
+    align-self: stretch;
+    height: auto;
+    min-height: 56px;
+    padding-left: 12px;
+    border-left: 1px solid var(--ui-border);
   }
 }
 
@@ -1774,27 +1963,139 @@ body .board-display-panel p {
 body.fullscreen-board[data-board-header='false'] .topbar {
   display: none;
 }
+
+/* Rotate the same overview, including its toolbar, in a viewport whose logical
+ * width and height are exchanged. Card layout and business data stay shared. */
+body[data-page='overview'][data-board-rotation='90'] {
+  --navigation-offset: 0px;
+  overflow: hidden;
+}
+body[data-page='overview'][data-board-rotation='90'] .app-shell {
+  position: fixed;
+  top: 0;
+  left: 100dvw;
+  width: 100dvh;
+  height: 100dvw;
+  min-height: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  transform-origin: top left;
+  transform: rotate(90deg);
+}
+body[data-page='overview'][data-board-rotation='90'] .topbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+body[data-page='overview'][data-board-rotation='90'] #main {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+body[data-page='overview'][data-board-rotation='90']:not(.navigation-open) #sidebar {
+  transform: translateX(-100%);
+}
+body[data-page='overview'][data-board-rotation='90'] .board-display-panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  max-width: calc(100dvh - 24px);
+  max-height: min(70dvw, 440px);
+}
+#rotate-board {
+  white-space: nowrap;
+}
+.schedule-item .break-target-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.schedule-item .break-target-option input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--primary);
+}
+.schedule-item .break-target-hint {
+  margin: 5px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
 body.fullscreen-board[data-board-header='false'] .app-shell {
   padding-top: 0;
 }
-body.fullscreen-board[data-board-filters='false']
-  :is(.filter-bar, #group-tabs, .metric-scope-buttons),
-body.fullscreen-board[data-board-group='false'] #line-dashboard #group-summary,
-body.fullscreen-board[data-board-alerts='false'] .monitor-summary {
-  display: none;
-}
-body.fullscreen-board[data-board-carousel='false'] #line-dashboard {
-  grid-template-rows: auto auto auto minmax(0, 1fr) 0 auto;
-}
-body.fullscreen-board[data-board-carousel='false'] #line-dashboard #board-pagination {
-  display: none;
-}
-
 @media (max-width: 700px) {
   body .board-display-panel {
     position: fixed;
     top: auto;
     right: 12px;
     margin-top: 8px;
+  }
+}
+
+/* Phones: one line card per row; two columns left each card unreadably narrow. */
+@media (max-width: 720px) {
+  #line-dashboard #line-cards {
+    --monitor-card-count: 1;
+  }
+}
+
+/* Metrics read "label value" on one line at every width; the fixed row keeps the
+   card the same size whether a line has data, has not started, or shows amounts. */
+#line-dashboard #line-cards .line-card-values {
+  align-self: center;
+}
+#line-dashboard #line-cards .line-card-values > span,
+body.fullscreen-board #line-dashboard #line-cards .line-card-values > span {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  height: 30px;
+  overflow: hidden;
+}
+#line-dashboard #line-cards .line-card-values small {
+  flex: 0 1000 auto;
+  min-width: 3em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 30px;
+}
+/* The label gives way first (down to 3em); then fitMonitorNumbers shrinks the
+   number's font, never its digits. */
+#line-dashboard #line-cards .line-card-values b {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: clip;
+  line-height: 30px;
+}
+#line-dashboard #line-cards .line-trend {
+  overflow: hidden;
+}
+
+/* Mid widths (two cards per row around 1366px): a narrower identity column and
+   tighter metric gaps leave the numbers readable. */
+@container monitoring (min-width: 1066px) and (max-width: 1400px) {
+  #line-dashboard #line-cards {
+    --monitor-card-columns: minmax(118px, 0.6fr) minmax(0, 3fr) 24px;
+  }
+  #line-dashboard #line-cards .line-card-values,
+  body.fullscreen-board #line-dashboard #line-cards .line-card-values {
+    gap: 6px;
+    padding-left: 8px;
   }
 }

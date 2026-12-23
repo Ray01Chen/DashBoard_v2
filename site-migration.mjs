@@ -2,7 +2,7 @@ import { permissionCodes } from './public/site-messages.js';
 import { backup } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { scryptSync, randomBytes, randomUUID } from 'node:crypto';
 
 export const siteMigrationVersion = 'multi-site-v1';
 const businessTables = [
@@ -181,5 +181,40 @@ export function migrateSites(db, { plant = 'BP9', backupPath = null } = {}) {
     throw error;
   } finally {
     db.exec('PRAGMA foreign_keys=ON');
+  }
+}
+
+export function initializeLegacyAccounts(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS users(username TEXT PRIMARY KEY,role TEXT NOT NULL CHECK(role IN ('admin','operator')),salt TEXT NOT NULL,password_hash TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,username TEXT NOT NULL REFERENCES users(username),expires_at INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS login_attempts(key TEXT PRIMARY KEY,attempts INTEGER NOT NULL,started_at INTEGER NOT NULL);
+ CREATE INDEX IF NOT EXISTS session_expiration ON sessions(expires_at);
+ CREATE INDEX IF NOT EXISTS login_attempt_expiration ON login_attempts(started_at);`);
+  // The emptiness check belongs inside the write transaction. Multiple HTTP workers
+  // can initialize the same fresh database without both trying to seed its accounts.
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
+      const passwords = {
+        manager: process.env.BP_MANAGER_PASSWORD || 'manager',
+        member: process.env.BP_MEMBER_PASSWORD || 'member',
+      };
+      for (const [username, password] of Object.entries(passwords)) {
+        const salt = randomBytes(16).toString('hex'),
+          hash = scryptSync(password, salt, 64).toString('hex');
+        db.prepare('INSERT INTO users(username,role,salt,password_hash) VALUES(?,?,?,?)').run(
+          username,
+          username === 'manager' ? 'admin' : 'operator',
+          salt,
+          hash,
+        );
+      }
+    }
+    // Existing usernames and password hashes are identities, not seed data.
+    // In particular, accounts named admin/operator must never be renamed here.
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
 }

@@ -64,6 +64,83 @@ test('display achievement preserves NULL and submitted zero without dividing by 
   assert.equal(achievement(10, 0), null);
   assert.equal(achievement(10, null), null);
 });
+
+test('line refresh actions use the physical line in every model card, respect access and show busy state', () => {
+  for (const language of ['zh', 'en', 'th']) {
+    const ctx = {
+      config,
+      date,
+      now: at('09:05'),
+      language,
+      t: (key, params) => translate(language, key, params),
+      esc,
+      icon: () => '',
+      number: String,
+    };
+    assert.doesNotMatch(monitorCard(line, ctx, ''), /data-line-refresh/);
+    for (const model of ['M1', 'M2']) {
+      const html = monitorCard(
+        { ...line, model, key: JSON.stringify(['L', model]) },
+        {
+          ...ctx,
+          lineRefreshState: (name) => {
+            assert.equal(name, 'L');
+            return { available: true, enabled: true, busy: false };
+          },
+        },
+        '',
+      );
+      assert.match(html, /data-line-refresh="L"/);
+      assert.ok(html.includes(translate(language, 'reacquireLineData')));
+    }
+    assert.match(
+      monitorCard(
+        line,
+        { ...ctx, lineRefreshState: () => ({ available: true, enabled: true, busy: true }) },
+        '',
+      ),
+      /data-line-refresh="L" disabled aria-busy="true"/,
+    );
+    assert.match(
+      monitorCard(
+        line,
+        { ...ctx, lineRefreshState: () => ({ available: true, enabled: false, busy: false }) },
+        '',
+      ),
+      /data-line-refresh="L" disabled/,
+    );
+    assert.doesNotMatch(
+      monitorCard(line, { ...ctx, lineRefreshState: () => ({ available: false }) }, ''),
+      /data-line-refresh/,
+    );
+  }
+});
+
+test('cumulative card achievement uses cumulative quantities rather than the active interval', () => {
+  const html = monitorCard(
+    {
+      ...line,
+      currentActual: 100,
+      currentTarget: 50,
+      cumulativeActual: 60,
+      cumulativeTarget: 100,
+    },
+    {
+      config,
+      date,
+      shift: 'all',
+      now: at('09:05'),
+      metricScope: 'cumulative',
+      t: (key, params) => translate('en', key, params),
+      esc,
+      icon: () => '',
+      number: String,
+    },
+    '',
+  );
+  assert.match(html, /data-achievement title="60%">60%/);
+  assert.doesNotMatch(html, /200%/);
+});
 test('slot summary separates break, next production and the last ended interval', () => {
   const ctx = { config, date, shift: 'day', now: at('09:05') };
   const view = slotPresentation(line, ctx);
@@ -153,7 +230,7 @@ test('horizontal cards translate all information bands, expose complete reasons 
     assert.match(html, /data-line-expand/);
     assert.match(html, /data-card-alert-list/);
     assert.match(html, /data-achievement/);
-    assert.equal((html.match(/09:00–09:10/g) || []).length, 1);
+    assert.doesNotMatch(html, /09:00–09:10|signal-lamp|production-state|health-period/);
     assert.doesNotMatch(
       html,
       /data-next-slot|09:10–10:00|data-expanded-period|card-period-summary/,

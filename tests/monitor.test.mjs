@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { productionDayMetrics } from '../public/dashboard.js';
 import {
   defaultMonitoring,
   buildLineMonitor,
@@ -40,6 +41,59 @@ const record = (id, actual, target = 100) => ({
 });
 const line = (c, records = [], now = at('08:00'), activity = {}, shift = 'day') =>
   buildLineMonitor(c, records, '2026-11-04', shift, activity, now)[0];
+
+test('cumulative overview combines day and overnight shifts using each line schedule, independent of the selected shift', () => {
+  const config = configuration();
+  config.lines.push('Other');
+  config.rows.push({ id: 5, line: 'Other', station: 'Pack', active: true });
+  config.lineSchedules = {
+    Other: {
+      day: [
+        { id: 'd1', kind: 'production', start: '10:00', end: '11:00' },
+        { id: 'd2', kind: 'production', start: '11:00', end: '12:00' },
+      ],
+      night: [
+        { id: 'n1', kind: 'production', start: '22:00', end: '23:00' },
+        { id: 'n2', kind: 'production', start: '01:00', end: '02:00' },
+      ],
+    },
+  };
+  config.monitoring = defaultMonitoring(config);
+  const records = [4, 5].map((rowId) => ({
+    rowId,
+    slots: [
+      { id: 'd1', target: 100, actual: 60 },
+      { id: 'd2', target: 200, actual: 80 },
+      { id: 'n1', target: 300, actual: 90 },
+      { id: 'n2', target: 400, actual: 10 },
+    ],
+  }));
+  const daily = (now) => buildLineMonitor(config, records, '2026-11-04', 'all', {}, now);
+  const morning = daily(at('08:30'));
+  assert.equal(morning[0].cumulativeActual, 60);
+  assert.equal(morning[1].cumulativeActual, null, 'Other line has not started its day shift');
+  const overnight = daily(Date.parse('2026-11-05T00:30:00+07:00'));
+  assert.equal(overnight[0].cumulativeActual, 240);
+  assert.equal(overnight[0].cumulativeTarget, 1000);
+  assert.equal(overnight[1].cumulativeActual, 230, 'Its 01:00 interval is still in the future');
+  assert.equal(overnight[1].cumulativeTarget, 600);
+  const nightOnly = buildLineMonitor(
+    config,
+    records,
+    '2026-11-04',
+    'night',
+    {},
+    at('08:30'),
+  )[0];
+  const metrics = productionDayMetrics(nightOnly, morning[0]);
+  assert.equal(
+    metrics.cumulativeActual,
+    60,
+    'Selecting Night must not discard the day shift cumulative',
+  );
+  assert.equal(metrics.cumulativeTarget, 100);
+  assert.equal(metrics.dailyTarget, 1000, 'Daily keeps the complete two-shift target');
+});
 
 test('overview counts separate the active interval and cumulative totals from future targets', () => {
   const series = [
@@ -165,10 +219,11 @@ test('shortfall rules honor greater-than and inclusive thresholds', () => {
 });
 test('idle timer triggers the 300 and 600 second warning levels', () => {
   const c = configuration();
-  assert.equal(line(c, [], at('08:04')).rule, null);
-  assert.equal(line(c, [], at('08:05')).rule.color, 'yellow');
-  assert.equal(line(c, [], at('08:10')).rule.color, 'red');
-  assert.equal(line(c, [], at('08:05')).idleSeconds, 300);
+  const started = [record(4, 100)];
+  assert.equal(line(c, started, at('08:04')).rule, null);
+  assert.equal(line(c, started, at('08:05')).rule.color, 'yellow');
+  assert.equal(line(c, started, at('08:10')).rule.color, 'red');
+  assert.equal(line(c, started, at('08:05')).idleSeconds, 300);
 });
 test('breaks pause idle counting and do not flash idle alerts', () => {
   const c = configuration(),
@@ -187,6 +242,44 @@ test('an output increase resets the idle baseline', () => {
   });
   assert.equal(l.idleSeconds, 60);
   assert.equal(l.rule, null);
+});
+
+test('MES idle time uses a persisted successful poll comparison and stays unknown without one', () => {
+  const c = configuration();
+  c.mesReporting = true;
+  const observed = {
+    observationRequired: true,
+    observationStartedAt: new Date(at('08:40')).toISOString(),
+    observedAt: new Date(at('08:45')).toISOString(),
+    comparedAt: new Date(at('08:45')).toISOString(),
+    expiresAt: new Date(at('08:55')).toISOString(),
+    lastIncreaseAt: null,
+  };
+  let result = line(c, [record(4, 100)], at('08:46'), { 4: observed });
+  assert.equal(result.idleSeconds, 360, 'Do not count from shift start or source LASTDATE');
+  assert.equal(result.rule.type, 'idle');
+  result = line(c, [record(4, 100)], at('08:46'), {
+    4: { ...observed, lastIncreaseAt: new Date(at('08:45')).toISOString() },
+  });
+  assert.equal(result.idleSeconds, 60);
+  assert.equal(result.rule, null);
+  result = line(c, [record(4, 100)], at('08:46'), {
+    4: { ...observed, comparedAt: null },
+  });
+  assert.equal(result.idleSeconds, null, 'One saved sample cannot confirm inactivity');
+  assert.equal(result.rule, null);
+  result = line(c, [record(4, 100)], at('08:56'), { 4: observed });
+  assert.equal(
+    result.idleSeconds,
+    null,
+    'A stale API sample does not confirm continuing inactivity',
+  );
+  assert.equal(result.rule, null);
+  result = line(c, [record(4, 100)], at('08:46'), {});
+  assert.equal(result.idleSeconds, null, 'Legacy snapshots need a fresh comparison baseline');
+  assert.equal(result.rule, null);
+  c.lineAvailability = { CD303: ['lineApiFailed'] };
+  assert.equal(line(c, [record(4, 100)], at('08:46'), { 4: observed }).rule, null);
 });
 test('no idle warning outside the shift or on historical/future reports', () => {
   const c = configuration();
@@ -207,10 +300,10 @@ test('stronger colors win when multiple rules match', () => {
 test('disabled rules and nonblinking rules are respected', () => {
   const c = configuration();
   for (const r of c.monitoring.rules) r.enabled = false;
-  assert.equal(line(c, [record(4, 0)], at('08:10')).rule, null);
+  assert.equal(line(c, [record(4, 1)], at('08:10')).rule, null);
   c.monitoring.rules[1].enabled = true;
   c.monitoring.rules[1].blink = false;
-  const l = line(c, [record(4, 0)], at('08:10'));
+  const l = line(c, [record(4, 1)], at('08:10'));
   assert.equal(l.status, 'red');
   assert.equal(l.blink, false);
 });
@@ -362,4 +455,103 @@ test('legacy snapshots without captured output settings use the selected archive
   assert.equal(result.line, 'CD303');
   assert.equal(result.actual, 90);
   assert.deepEqual(result.sourceRows, [4]);
+});
+
+test('configured MES source is visible without models, quantities, jobs or targets', () => {
+  const c = configuration();
+  c.rows = [];
+  c.models = [];
+  c.productionUnits = [];
+  c.mes = {
+    enabled: true,
+    lines: [
+      {
+        name: 'CD303',
+        enabled: true,
+        outputGroupId: 'pack',
+        groups: [{ id: 'pack', name: 'PACKING CDBU', enabled: true }],
+      },
+    ],
+  };
+  c.lineAvailability = { CD303: ['lineConfigurationIncomplete'] };
+  const result = line(c, [], at('08:30'));
+  assert.equal(result.sourceConfigured, true);
+  assert.equal(result.sourceLabel, 'PACKING CDBU');
+  assert.equal(result.actual, null);
+  assert.equal(result.productionState, 'notStarted');
+  assert.deepEqual(result.availability, []);
+  c.mes.lines[0].outputGroupId = null;
+  assert.equal(line(c).sourceConfigured, false);
+});
+
+test('an explicitly cleared source cannot silently fall back to Pack', () => {
+  const c = configuration();
+  c.mes = {
+    enabled: true,
+    lines: [
+      {
+        name: 'CD303',
+        enabled: true,
+        outputGroupId: null,
+        groups: [{ id: 'pack', name: 'Pack', enabled: true }],
+      },
+    ],
+  };
+  const result = line(c, [record(4, 100)], at('08:30'));
+  assert.deepEqual(result.sourceRows, []);
+  assert.equal(result.sourceConfigured, false);
+  assert.equal(result.actual, null);
+});
+
+test('not-started, disabled and ended lines do not alert; active zero intervals still do', () => {
+  const c = configuration();
+  c.monitoring.unified = {
+    performance: { enabled: true, green: 95, red: 85 },
+    reporting: { enabled: true },
+    completion: { enabled: true },
+  };
+  for (const actual of [null, 0]) {
+    const result = line(c, [record(4, actual)], at('09:30'));
+    assert.equal(result.unified.severity, 'disabled');
+    assert.equal(result.blink, false);
+    assert.equal(result.productionState, 'notStarted');
+  }
+  const started = record(4, 1);
+  started.slots[1] = { id: 'd2', actual: 0, target: 100 };
+  const active = line(c, [started], at('09:30'));
+  assert.equal(active.status, 'red');
+  assert.equal(active.unified.suppressed, undefined);
+  c.lineAvailability = { CD303: ['lineApiFailed'] };
+  assert.equal(line(c, [started], at('09:30')).actual, 1);
+  assert.equal(line(c, [started], at('09:30')).productionState, undefined);
+  c.rows.forEach((row) => {
+    row.active = false;
+  });
+  assert.equal(line(c, [started], at('09:30')).unified.severity, 'disabled');
+  assert.equal(line(c, [started], at('10:01')).blink, false);
+});
+
+test('legacy lamp colors and the dominant rule blink option are applied', () => {
+  const c = configuration();
+  c.monitoring.rules = [
+    {
+      id: 'blue',
+      type: 'gap',
+      threshold: 5,
+      comparison: 'gte',
+      color: 'blue',
+      blink: false,
+      enabled: true,
+    },
+  ];
+  assert.equal(line(c, [record(4, 90)], at('08:30')).status, 'blue');
+  assert.equal(line(c, [record(4, 90)], at('08:30')).blink, false);
+  c.monitoring.rules[0].color = 'purple';
+  c.monitoring.rules[0].blink = true;
+  assert.equal(line(c, [record(4, 90)], at('08:30')).status, 'purple');
+  assert.equal(line(c, [record(4, 90)], at('08:30')).blink, true);
+  c.monitoring.unified = { performance: { enabled: true, green: 95, red: 85 } };
+  const result = line(c, [record(4, 1)], at('09:30'));
+  assert.equal(result.status, 'red');
+  assert.equal(result.blink, true);
 });

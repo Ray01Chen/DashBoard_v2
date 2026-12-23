@@ -16,13 +16,6 @@ function invalid(message) {
   throw error;
 }
 
-const xmlEscape = (value) =>
-  String(value ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&apos;');
 function xmlText(value) {
   return value.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, entity) => {
     if (entity[0] === '#') {
@@ -272,104 +265,4 @@ export function readSpreadsheet(fileName, base64) {
     if (error.code === 'errImport') throw error;
     invalid('The workbook is malformed or unsupported.');
   }
-}
-
-function zip(files) {
-  const contents = [],
-    directory = [];
-  let offset = 0;
-  for (const [name, content] of files) {
-    const filename = Buffer.from(name),
-      data = Buffer.from(content),
-      checksum = crc32(data),
-      local = Buffer.alloc(30),
-      central = Buffer.alloc(46);
-    local.writeUInt32LE(0x04034b50);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt32LE(checksum, 14);
-    local.writeUInt32LE(data.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(filename.length, 26);
-    central.writeUInt32LE(0x02014b50);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
-    central.writeUInt32LE(checksum, 16);
-    central.writeUInt32LE(data.length, 20);
-    central.writeUInt32LE(data.length, 24);
-    central.writeUInt16LE(filename.length, 28);
-    central.writeUInt32LE(offset, 42);
-    contents.push(local, filename, data);
-    directory.push(central, filename);
-    offset += local.length + filename.length + data.length;
-  }
-  const central = Buffer.concat(directory),
-    end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50);
-  end.writeUInt16LE(files.length, 8);
-  end.writeUInt16LE(files.length, 10);
-  end.writeUInt32LE(central.length, 12);
-  end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...contents, central, end]);
-}
-function columnName(index) {
-  let name = '';
-  for (index++; index > 0; index = Math.floor((index - 1) / 26))
-    name = String.fromCharCode(65 + ((index - 1) % 26)) + name;
-  return name;
-}
-
-/** A small standards-based XLSX template writer: strings remain text, never formulas. */
-export function writeSpreadsheet(
-  rows,
-  { widths = [], inputColumns = [], freezeColumns = 0 } = {},
-) {
-  const columnCount = Math.max(1, ...rows.map((row) => row.length));
-  const lastColumn = columnName(columnCount - 1);
-  const inputs = new Set(inputColumns);
-  const columns = Array.from(
-    { length: columnCount },
-    (_, index) =>
-      `<col min="${index + 1}" max="${index + 1}" width="${widths[index] || 20}" customWidth="1"/>`,
-  ).join('');
-  // Style indexes: header, read-only identifiers, and clearly marked entry cells.
-  // Values remain inline strings, including formula-like text and leading zeroes.
-  const sheet = rows
-    .map(
-      (row, index) =>
-        `<row r="${index + 1}" ht="${index === 0 ? 30 : 24}" customHeight="1">${row.map((value, column) => `<c r="${columnName(column)}${index + 1}" s="${index === 0 ? 1 : inputs.has(column) ? 3 : 2}" t="inlineStr"><is><t xml:space="preserve">${xmlEscape(value)}</t></is></c>`).join('')}</row>`,
-    )
-    .join('');
-  return zip([
-    [
-      'xl/styles.xml',
-      `<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-        <fonts count="2"><font><sz val="11"/><name val="Calibri"/><color rgb="FF243746"/></font><font><b/><sz val="11"/><name val="Calibri"/><color rgb="FFFFFFFF"/></font></fonts>
-        <fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF334E68"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF3F6F9"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF8DF"/><bgColor indexed="64"/></patternFill></fill></fills>
-        <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
-        <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-        <cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFill="1" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="4" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf></cellXfs>
-        <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
-      </styleSheet>`,
-    ],
-    [
-      '[Content_Types].xml',
-      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
-    ],
-    [
-      '_rels/.rels',
-      '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-    ],
-    [
-      'xl/workbook.xml',
-      '<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Production import" sheetId="1" r:id="rId1"/></sheets></workbook>',
-    ],
-    [
-      'xl/_rels/workbook.xml.rels',
-      '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
-    ],
-    [
-      'xl/worksheets/sheet1.xml',
-      `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:${lastColumn}${Math.max(1, rows.length)}"/><sheetViews><sheetView workbookViewId="0"><pane ${freezeColumns ? `xSplit="${freezeColumns}" ` : ''}ySplit="1" topLeftCell="${columnName(freezeColumns)}2" activePane="${freezeColumns ? 'bottomRight' : 'bottomLeft'}" state="frozen"/></sheetView></sheetViews><cols>${columns}</cols><sheetData>${sheet}</sheetData><autoFilter ref="A1:${lastColumn}${Math.max(1, rows.length)}"/></worksheet>`,
-    ],
-  ]);
 }

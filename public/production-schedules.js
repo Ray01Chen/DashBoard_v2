@@ -8,11 +8,56 @@ export function schedulesForLine(config, line) {
 
 export function scheduleFor(config, line, shift) {
   const schedules = schedulesForLine(config, line);
-  return shift === 'all'
-    ? ['day', 'night'].flatMap((shift) =>
-        (schedules?.[shift] || []).map((slot) => ({ ...slot, shift })),
+  const result =
+    shift === 'all'
+      ? ['day', 'night'].flatMap((shift) =>
+          (schedules?.[shift] || []).map((slot) => ({ ...slot, shift })),
+        )
+      : schedules?.[shift] || [];
+  return config.mesReporting && shift === 'all'
+    ? result.sort(
+        (a, b) => (a.dayOffset || 0) - (b.dayOffset || 0) || a.start.localeCompare(b.start),
       )
-    : schedules?.[shift] || [];
+    : result;
+}
+
+/** MES quantities use clock hours, while a shift belongs to its start date.
+ * The production day starts at the first day-shift hour and ends next morning.
+ * This does not change the calendar dates requested by the synchronization API. */
+export function mesClockSchedules(config, line) {
+  const firstHour = (shift, fallback) =>
+    Number((scheduleFor(config, line, shift)[0]?.start || fallback).slice(0, 2));
+  const day = firstHour('day', '07:00'),
+    night = firstHour('night', '19:00'),
+    dayLength = (night - day + 24) % 24 || 12;
+  const hours = Array.from({ length: 24 }, (_, index) => {
+    const hour = (day + index) % 24;
+    return {
+      id: 'mes-hour-' + String(hour).padStart(2, '0'),
+      hour,
+      dayOffset: Math.floor((day + index) / 24),
+      start: String(hour).padStart(2, '0') + ':00',
+      end: String((hour + 1) % 24).padStart(2, '0') + ':00',
+      kind: 'production',
+    };
+  });
+  return { day: hours.slice(0, dayLength), night: hours.slice(dayLength) };
+}
+
+export function mesReportHours(config, line, date, shift = 'all') {
+  const schedules = mesClockSchedules(config, line),
+    base = Date.parse(date + 'T00:00:00+07:00');
+  return (shift === 'all' ? [...schedules.day, ...schedules.night] : schedules[shift]).map(
+    (slot) => {
+      const startAt = base + (slot.dayOffset * 24 + slot.hour) * 3600000;
+      return {
+        ...slot,
+        calendarDate: productionDate(startAt),
+        startAt,
+        endAt: startAt + 3600000,
+      };
+    },
+  );
 }
 
 /** Shared intervals retain their IDs when copied. Distinct line intervals and
@@ -31,6 +76,21 @@ export function productionDate(now = Date.now()) {
     month: '2-digit',
     day: '2-digit',
   }).format(new Date(now));
+}
+
+export function clockHourShift(config, now = Date.now()) {
+  const hour = Number(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Bangkok',
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(now)),
+  );
+  const day = Number((scheduleFor(config, null, 'day')[0]?.start || '07:00').slice(0, 2));
+  const night = Number((scheduleFor(config, null, 'night')[0]?.start || '19:00').slice(0, 2));
+  return (day < night ? hour >= day && hour < night : hour >= day || hour < night)
+    ? 'day'
+    : 'night';
 }
 
 /** Current/future entry uses CONFIG only; archived dates use captured slots.
@@ -57,10 +117,15 @@ export function reportSchedule(config, line, shift, date, savedSlots = [], now =
   return isArchivedProductionDate(config, line, date, now) && savedSlots.length
     ? [
         ...new Map(
-          savedSlots.filter((slot) => slot.kind !== 'break').map((slot) => [slot.id, slot]),
+          savedSlots
+            .filter((slot) => slot.kind !== 'break' || slot.includeTarget === true)
+            .map((slot) => [slot.id, slot]),
         ).values(),
       ]
-    : scheduleFor(config, line, shift).filter((slot) => slot.kind === 'production');
+    : scheduleFor(config, line, shift).filter(
+        (slot) =>
+          slot.kind === 'production' || (slot.kind === 'break' && slot.includeTarget === true),
+      );
 }
 
 export function scheduleTemplate(config, id = 'default') {

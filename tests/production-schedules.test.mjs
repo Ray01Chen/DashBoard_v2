@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { currentEntrySlot } from '../public/entry.js';
 import { normalizeSchedules } from '../schedule-config.mjs';
 import {
   schedulesForLine,
@@ -114,7 +113,11 @@ test('monitoring, target defaults and idle alerts follow each physical line’s 
   assert.equal(defaults[1].slots[0].target, 30);
   assert.equal(defaults[2].slots[0].id, 'd1');
   const now = Date.parse('2026-11-09T08:35:00+07:00');
-  const lines = buildLineMonitor(config, Object.values(defaults), '2026-11-09', 'day', {}, now);
+  const records = Object.values(defaults).map((record) => ({
+    ...record,
+    slots: record.slots.map((slot, index) => ({ ...slot, actual: index === 0 ? 1 : null })),
+  }));
+  const lines = buildLineMonitor(config, records, '2026-11-09', 'day', {}, now);
   assert.equal(lines.find((line) => line.line === 'A').periodState, 'breakMonitoring');
   assert.equal(lines.find((line) => line.line === 'A').currentTarget, null);
   // Entering a break freezes the timer but must not clear an existing warning.
@@ -125,15 +128,6 @@ test('monitoring, target defaults and idle alerts follow each physical line’s 
     currentScheduleInterval({ schedules: custom }, '2026-11-09', 'day', now).id,
     'ab',
   );
-});
-
-test('current-slot entry navigation uses the selected line and skips its own break', () => {
-  const config = { schedules: template, lineSchedules: { A: custom } };
-  const context = { config, date: '2026-11-09' };
-  const atBreak = new Date('2026-11-09T08:35:00+07:00');
-  assert.equal(currentEntrySlot(context, atBreak, 'A'), null);
-  assert.equal(currentEntrySlot(context, atBreak, 'B').id, 'd1');
-  assert.equal(currentEntrySlot(context, new Date('2026-11-09T08:45:00+07:00'), 'A').id, 'a2');
 });
 
 test('current and future entry hide deleted CONFIG intervals while archived dates retain saved data', async () => {

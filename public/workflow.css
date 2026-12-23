@@ -48,10 +48,7 @@
 .line-card-top .production-model {
   font-size: 11px;
 }
-.line-card-top .signal-lamp {
-  flex: 0 0 auto;
-  margin-top: 6px;
-}
+
 .fullscreen-board .line-card {
   /* Summary and line counts use the same columns, including the wider value
    * area. Row pagination reserves enough height for a wrapped model label. */
@@ -64,29 +61,13 @@
   font-size: 10px;
 }
 .staff-line-panel .panel-heading > h3,
-.line-modal-header > div,
-.source-settings-grid > label > .production-identity {
+.line-modal-header > div {
   min-width: 0;
 }
 .staff-line-panel .panel-heading > h3 {
   margin: 0;
 }
-.targets-table {
-  width: 100%;
-  table-layout: fixed;
-}
-.targets-table th,
-.targets-table td {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  vertical-align: middle;
-}
-.targets-table th:first-child {
-  width: 14%;
-}
-.targets-table:has(.target-model-name) th:nth-child(2) {
-  width: 30%;
-}
+
 .settings-local-save {
   display: flex;
   flex-wrap: wrap;
@@ -133,108 +114,7 @@
   color: var(--muted);
   font-size: 12px;
 }
-.mapping-line-selection,
-.mapping-batch {
-  min-width: 0;
-  margin: 0 0 20px;
-  padding: 20px 22px;
-}
-.mapping-line-selection legend {
-  padding: 0 8px;
-  font-weight: 600;
-}
-.mapping-line-checkboxes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.mapping-line-checkboxes label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 8px 12px;
-  background: var(--tint);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  cursor: pointer;
-}
-.mapping-line-checkboxes label:has(:checked) {
-  border-color: var(--primary);
-  background: var(--soft);
-}
-.mapping-line-checkboxes input {
-  accent-color: var(--primary);
-}
-.mapping-line-selection p {
-  margin-bottom: 0;
-  color: var(--muted);
-}
-.mapping-batch h3 {
-  margin: 0 0 16px;
-}
-.mapping-batch-pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) 40px;
-  align-items: end;
-  gap: 14px;
-  margin-bottom: 14px;
-}
-.mapping-batch-pair label {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  color: var(--muted);
-}
-.mapping-batch-pair select,
-.targets-table input {
-  width: 100%;
-  min-width: 0;
-  min-height: 40px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: #fff;
-  color: var(--ink);
-}
-.mapping-batch-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.automatic-staff {
-  display: grid;
-  gap: 8px;
-  padding: 14px 22px;
-  font-size: 12px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-}
-.automatic-staff > span {
-  display: grid;
-  grid-template-columns: minmax(120px, 0.6fr) minmax(0, 1fr);
-  gap: 12px;
-}
-.automatic-staff b {
-  color: var(--muted);
-  font-weight: 500;
-}
-.multi-line-mappings td .automatic-staff {
-  padding: 0;
-  min-width: 250px;
-  white-space: normal;
-}
-.multi-line-mappings td .automatic-staff > span {
-  grid-template-columns: 1fr;
-  gap: 0;
-}
-.targets-table td:last-child {
-  min-width: 180px;
-}
-.targets-table input[aria-invalid='true'] {
-  border-color: #b12d3b;
-  background: #fff5f5;
-}
+
 .setup-progress {
   padding: 18px 22px;
   margin-bottom: 16px;
@@ -379,28 +259,7 @@
 .line-modal-header .production-model {
   color: inherit;
 }
-.line-modal-owner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 12px;
-}
-.line-modal-owner span {
-  color: var(--muted);
-}
-.line-modal-owner strong {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.line-modal-owner small {
-  padding: 2px 6px;
-  border-radius: 999px;
-  color: var(--primary-dark);
-  background: #fff;
-}
+
 .line-modal-header .icon-button {
   position: absolute;
   top: 18px;
@@ -451,11 +310,7 @@
 .line-modal-totals b.positive {
   color: #2b865d;
 }
-.person-name {
-  display: block;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
+
 .detail-heading {
   flex-direction: column;
   align-items: stretch;
@@ -493,12 +348,7 @@
   max-width: 100%;
   line-height: 1.5;
 }
-#production-table .team-cell .team-day {
-  display: block;
-  -webkit-line-clamp: unset;
-  line-clamp: unset;
-  overflow: visible;
-}
+
 .line-modal-stations h3 {
   overflow-wrap: anywhere;
 }
@@ -558,41 +408,7 @@
   color: var(--muted);
   margin: 5px 0 0;
 }
-.line-modal-station-people {
-  min-width: 0;
-  padding-left: 14px;
-  border-left: 1px solid var(--line);
-  font-size: 11px;
-}
-.line-modal-station-people b {
-  display: block;
-  margin-bottom: 5px;
-  color: var(--muted);
-  font-weight: 600;
-}
-.line-modal-station-people > div {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
-  gap: 8px;
-}
-.line-modal-shift-people {
-  display: grid;
-  align-content: start;
-  gap: 5px;
-  min-width: 0;
-}
-.line-modal-shift-people > small {
-  width: fit-content;
-  padding: 2px 7px;
-  border-radius: 999px;
-  color: var(--primary-dark);
-  background: var(--soft);
-  font-weight: 700;
-}
-.line-modal-shift-people > span {
-  display: grid;
-  gap: 2px;
-}
+
 .line-modal-stations dl {
   display: flex;
   gap: 25px;
@@ -685,76 +501,15 @@
   .fullscreen-board .line-card {
     min-height: 112px;
   }
-  #group-summary .group-heading {
-    grid-column: 1 / -1;
-    grid-row: 1;
-  }
+
   #group-summary .group-summary-values {
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  #group-summary .current-interval,
-  .fullscreen-board #group-summary .current-interval {
-    grid-column: 1 / -1;
-    grid-row: 3;
-  }
 }
 @media (max-width: 850px) {
   /* Stacked settings keep the editable fields visible on tablets and phones. */
-  .multi-line-mappings,
-  .multi-line-mappings tbody,
-  .targets-table,
-  .targets-table tbody {
-    display: block;
-    min-width: 0;
-  }
-  .multi-line-mappings thead,
-  .targets-table thead {
-    display: none;
-  }
-  .multi-line-mappings tr,
-  .targets-table tr {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    padding: 14px;
-    border-bottom: 1px solid var(--line);
-  }
-  .multi-line-mappings td,
-  .targets-table td {
-    min-width: 0;
-    padding: 8px;
-    border: 0;
-    white-space: normal;
-  }
-  .multi-line-mappings td[data-label]::before,
-  .targets-table td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    color: var(--muted);
-    margin-bottom: 5px;
-    font-size: 11px;
-  }
-  .multi-line-mappings td:nth-child(4) {
-    grid-column: 1 / -1;
-  }
-  .multi-line-mappings td .automatic-staff {
-    min-width: 0;
-  }
-  .targets-table th.target-line-name,
-  .targets-table .target-model-name,
-  .targets-table .target-daily-value {
-    grid-column: 1 / -1;
-    width: auto;
-  }
-  .targets-table .target-line-name {
-    text-align: left;
-    padding: 8px;
-    border: 0;
-  }
-  .targets-table .target-shift-value {
-    grid-column: auto;
-  }
+
   .settings-tabs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -790,16 +545,7 @@
     align-items: stretch;
     flex-direction: column;
   }
-  .mapping-batch-pair {
-    grid-template-columns: minmax(0, 1fr) 36px;
-  }
-  .mapping-batch-pair label {
-    grid-column: 1;
-  }
-  .mapping-batch-pair .icon-button {
-    grid-column: 2;
-    grid-row: 1 / 3;
-  }
+
   .setup-progress {
     padding: 14px;
   }
@@ -847,14 +593,31 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
-  .line-modal-station-people {
-    padding: 10px 0 0;
-    border-top: 1px solid var(--line);
-    border-left: 0;
-  }
+
   .line-modal-table th,
   .line-modal-table td {
     font-size: 10px;
     padding: 8px 5px;
   }
+}
+
+/* Stations that add up to the line output are marked in production details. */
+.line-modal-output-badge {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft, #e6f0fb);
+  color: var(--accent, #0b62a8);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.line-modal-stations > section.is-output-station {
+  border-color: var(--accent, #0b62a8);
+}
+
+/* Production details: output stations add up to the line total. */
+[data-output-station] {
+  margin-inline-start: 6px;
+  vertical-align: middle;
 }

@@ -8,7 +8,6 @@
     <title>BP9 - Production Center</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/style.css" />
-    <link rel="stylesheet" href="/entry.css" />
     <link rel="stylesheet" href="/workflow.css" />
     <link rel="stylesheet" href="/workforce.css" />
     <link rel="stylesheet" href="/design-system.css" />
@@ -72,45 +71,7 @@
             data-i18n-aria="productionNavigation"
           >
             <a href="/overview" class="nav-item" data-view="overview" data-i18n-title="overview"
-              ><span data-icon="grid"></span
-              ><span class="nav-label" data-i18n="overview"></span></a
-            ><a
-              href="/entry"
-              class="nav-item"
-              data-view="entry"
-              data-i18n-title="entry"
-              data-permission="production.write"
-              ><span data-icon="edit"></span><span class="nav-label" data-i18n="entry"></span
-            ></a>
-          </div>
-        </div>
-        <div id="analysis-nav" class="navigation-category" data-nav-group="analysis">
-          <button
-            type="button"
-            class="nav-item nav-category"
-            data-nav-trigger="analysis"
-            data-i18n-title="reviewNavigation"
-            aria-expanded="false"
-            aria-controls="nav-analysis-menu"
-            popovertarget="nav-analysis-menu"
-            popovertargetaction="show"
-            aria-haspopup="true"
-          >
-            <span data-icon="trend"></span
-            ><span class="nav-label" data-i18n="reviewNavigation"></span
-            ><span class="nav-chevron" data-icon="right"></span>
-          </button>
-          <div
-            id="nav-analysis-menu"
-            class="nav-flyout"
-            data-nav-popover
-            popover
-            aria-label="reviewNavigation"
-            data-i18n-aria="reviewNavigation"
-          >
-            <a href="/details" class="nav-item" data-view="details" data-i18n-title="details"
-              ><span data-icon="clipboard"></span
-              ><span class="nav-label" data-i18n="details"></span
+              ><span data-icon="grid"></span><span class="nav-label" data-i18n="overview"></span
             ></a>
           </div>
         </div>
@@ -146,6 +107,24 @@
               data-admin-only
               ><span data-icon="settings"></span
               ><span class="nav-label" data-i18n="settings"></span
+            ></a>
+            <a
+              href="/settings/special/amounts"
+              class="nav-item"
+              data-view="pricing"
+              data-i18n-title="specialSettings"
+              hidden
+              ><span data-icon="settings"></span
+              ><span class="nav-label" data-i18n="specialSettings"></span
+            ></a>
+            <a
+              href="/settings/mes-sync"
+              class="nav-item"
+              data-view="mesSync"
+              data-permission="production.read"
+              data-i18n-title="mesSync"
+              ><span data-icon="refresh"></span
+              ><span class="nav-label" data-i18n="mesSync"></span
             ></a>
           </div>
         </div>
@@ -186,7 +165,7 @@
               class="nav-item"
               data-view="users"
               data-i18n-title="users"
-              data-admin-only
+              hidden
               ><span data-icon="users"></span><span class="nav-label" data-i18n="users"></span
             ></a>
           </div>
@@ -285,7 +264,6 @@
           </button>
         </div>
       </header>
-      <section id="personal-order-panel" class="personal-order-panel" popover></section>
       <main id="main" tabindex="-1">
         <div id="error-banner" class="error-banner" role="alert" hidden></div>
         <section class="page-heading">
@@ -299,67 +277,115 @@
         </section>
         <section id="administration-content" class="access-management" hidden></section>
         <div id="report-content">
-          <section class="filter-bar" data-i18n-aria="reportDate">
-            <div class="filter-group">
-              <label class="date-control"
-                ><span data-icon="calendar"></span
-                ><input id="report-date" type="date" data-i18n-aria="reportDate" /></label
-              ><button class="button today-button" id="today" data-i18n="today"></button
-              ><span class="filter-separator"></span>
-              <div class="segmented">
-                <button data-report-scope="all" class="selected" aria-pressed="true">
-                  <span data-icon="layers"></span><span data-i18n="overviewAll"></span></button
-                ><button data-report-scope="day" aria-pressed="false">
-                  <span data-icon="sun"></span><span data-i18n="day"></span></button
-                ><button data-report-scope="night" aria-pressed="false">
-                  <span data-icon="moon"></span><span data-i18n="night"></span>
-                </button>
-              </div>
-            </div>
-            <div id="report-export-slot">
-              <button class="button export-button" id="export" disabled>
-                <span data-icon="download"></span><span data-i18n="export"></span>
-              </button>
-            </div>
-            <div
-              class="metric-scope-buttons"
-              id="metric-scope-controls"
-              role="group"
-              data-i18n-aria="metricScope"
-            >
-              <button
-                data-metric-scope="interval"
-                aria-pressed="true"
-                data-i18n="metricInterval"
-              ></button>
-              <button
-                data-metric-scope="day"
-                aria-pressed="false"
-                data-i18n="metricDay"
-              ></button>
-            </div>
-          </section>
           <section id="line-dashboard" hidden>
-            <div class="board-header overview-tools">
-              <span id="board-context" hidden></span>
+            <section
+              id="overview-board"
+              class="panel overview-board"
+              role="region"
+              data-i18n-aria="groupTotals"
+            >
+              <div class="overview-board-title">
+                <span data-icon="layers"></span>
+                <div>
+                  <small data-i18n="groupTotals"></small>
+                  <h2 id="group-summary-title"></h2>
+                </div>
+                <span id="board-site-name" class="board-site-label"></span>
+              </div>
+              <div id="group-summary" class="group-summary-values"></div>
+              <div class="overview-board-controls">
+                <label class="date-control"
+                  ><span data-icon="calendar"></span
+                  ><input id="report-date" type="date" data-i18n-aria="reportDate"
+                /></label>
+                <button class="button" id="today" data-i18n="today"></button>
+                <div class="segmented" role="group" data-i18n-aria="shift">
+                  <button data-report-scope="all" aria-pressed="true">
+                    <span data-icon="layers"></span
+                    ><span data-i18n="overviewAll"></span></button
+                  ><button data-report-scope="day" aria-pressed="false">
+                    <span data-icon="sun"></span><span data-i18n="day"></span></button
+                  ><button data-report-scope="night" aria-pressed="false">
+                    <span data-icon="moon"></span><span data-i18n="night"></span>
+                  </button>
+                </div>
+                <div
+                  class="segmented"
+                  id="metric-scope-controls"
+                  role="group"
+                  data-i18n-aria="metricScope"
+                >
+                  <button
+                    data-metric-scope="interval"
+                    aria-pressed="true"
+                    data-i18n="metricInterval"
+                  ></button
+                  ><button
+                    data-metric-scope="day"
+                    aria-pressed="false"
+                    data-i18n="metricDay"
+                  ></button
+                  ><button
+                    data-metric-scope="cumulative"
+                    aria-pressed="false"
+                    data-i18n="metricCumulative"
+                  ></button>
+                </div>
+                <div
+                  class="segmented"
+                  id="overview-measure"
+                  role="group"
+                  data-i18n-aria="overviewMeasure"
+                  hidden
+                >
+                  <button
+                    type="button"
+                    data-overview-measure="quantity"
+                    aria-pressed="true"
+                    data-i18n="overviewQuantity"
+                  ></button
+                  ><button
+                    type="button"
+                    data-overview-measure="price"
+                    aria-pressed="false"
+                    data-i18n="overviewPrice"
+                  ></button>
+                </div>
+              </div>
               <div
                 class="group-tabs"
                 id="group-tabs"
                 role="tablist"
                 data-i18n-aria="group"
               ></div>
-              <span id="board-site-name" class="board-site-label"></span>
-              <div class="board-actions" id="overview-operations">
-                <button
-                  type="button"
-                  class="button personal-order-open"
-                  popovertarget="personal-order-panel"
-                  data-i18n="personalOrder"
-                ></button>
-
+              <div class="overview-board-actions">
+                <span
+                  id="refresh-interval"
+                  class="refresh-interval"
+                  role="timer"
+                  aria-live="off"
+                ></span>
                 <details class="board-display-options">
-                  <summary data-i18n="displayOptions"></summary>
-                  <div class="board-display-panel">
+                  <summary>
+                    <span data-icon="settings"></span><span data-i18n="boardOptions"></span>
+                  </summary>
+                  <div class="board-display-panel" popover="manual">
+                    <div class="board-option-actions">
+                      <button
+                        type="button"
+                        class="button"
+                        id="rotate-board"
+                        aria-pressed="false"
+                        data-i18n="boardRotate"
+                      ></button>
+                      <button type="button" class="button" id="enter-fullscreen">
+                        <span data-icon="fullscreen"></span
+                        ><span data-i18n="fullscreen"></span></button
+                      ><button type="button" class="button" id="exit-fullscreen">
+                        <span data-icon="close"></span><span data-i18n="exitFullscreen"></span>
+                      </button>
+                    </div>
+                    <div id="overview-scope-filters" class="overview-scope-filters"></div>
                     <strong data-i18n="boardDisplaySections"></strong>
                     <label
                       ><input type="checkbox" data-board-display="group" /><span
@@ -367,8 +393,8 @@
                       ></span
                     ></label>
                     <label
-                      ><input type="checkbox" data-board-display="alerts" /><span
-                        data-i18n="boardShowAlerts"
+                      ><input type="checkbox" data-board-display="countdown" /><span
+                        data-i18n="boardShowCountdown"
                       ></span
                     ></label>
                     <label
@@ -382,21 +408,14 @@
                       ></span
                     ></label>
                     <label
-                      ><input type="checkbox" data-board-display="carousel" /><span
-                        data-i18n="boardShowCarousel"
+                      ><input type="checkbox" data-board-display="trend" /><span
+                        data-i18n="groupTrend"
                       ></span
                     ></label>
-                    <hr />
                     <label
-                      ><input
-                        type="checkbox"
-                        id="board-show-trend"
-                        data-board-display="trend" /><span data-i18n="groupTrend"></span></label
-                    ><label
-                      ><input
-                        type="checkbox"
-                        id="board-show-share"
-                        data-board-display="share" /><span data-i18n="outputShare"></span
+                      ><input type="checkbox" data-board-display="share" /><span
+                        data-i18n="outputShare"
+                      ></span
                     ></label>
                     <p data-i18n="boardDisplaySaved"></p>
                     <button
@@ -407,38 +426,22 @@
                     ></button>
                   </div>
                 </details>
-                <button class="button" id="enter-fullscreen">
-                  <span data-icon="fullscreen"></span
-                  ><span data-i18n="fullscreen"></span></button
-                ><button class="button" id="exit-fullscreen">
-                  <span data-icon="close"></span><span data-i18n="exitFullscreen"></span>
-                </button>
+                <div id="overview-export-slot">
+                  <button class="button export-button" id="export" disabled>
+                    <span data-icon="download"></span><span data-i18n="export"></span>
+                  </button>
+                </div>
               </div>
-            </div>
+            </section>
             <div
-              id="group-summary"
-              class="group-summary"
+              class="monitor-card-viewport"
+              id="monitor-card-viewport"
+              tabindex="0"
               role="region"
-              data-i18n-aria="groupTotals"
-            ></div>
-            <div class="monitor-summary">
-              <div
-                id="monitor-status-filters"
-                class="status-filters"
-                role="group"
-                data-i18n-aria="alertFilters"
-              ></div>
-              <span class="live-tag"><i></i><span data-i18n="live"></span></span
-              ><span id="alert-summary"></span
-              ><span id="refresh-interval" class="refresh-interval"></span
-              ><button class="button" id="refresh-now">
-                <span data-icon="refresh"></span><span data-i18n="refreshNow"></span>
-              </button>
-            </div>
-            <div class="monitor-card-viewport" id="monitor-card-viewport">
+              data-i18n-aria="overview"
+            >
               <div class="line-cards" id="line-cards"></div>
             </div>
-            <div class="board-pagination" id="board-pagination"></div>
             <div class="dashboard-top-charts">
               <section class="panel group-trend-panel">
                 <div class="panel-heading">
@@ -456,28 +459,25 @@
             </div>
             <p class="monitor-hint" data-i18n="monitorHint"></p>
           </section>
-          <section class="detail-filters panel" id="detail-filters" hidden>
-            <label for="detail-group" data-i18n="group"></label
-            ><select id="detail-group"></select
-            ><label for="detail-line" data-i18n="line"></label
-            ><select id="detail-line"></select>
-          </section>
           <div class="detail-heading" id="detail-heading" hidden>
             <button class="button" id="back-overview">
               <span data-icon="left"></span><span data-i18n="backOverview"></span>
             </button>
-            <div>
-              <h2 id="detail-line-title"></h2>
-            </div>
           </div>
+          <section
+            id="mes-production-detail"
+            class="panel production-analysis"
+            hidden
+          ></section>
           <section class="panel detail-alert-panel" data-page-alert-panel hidden>
             <strong data-page-status></strong>
-            <p data-page-alert></p>
             <details>
               <summary data-i18n="alertDetails"></summary>
+              <p data-page-alert></p>
               <ul data-page-alert-list></ul>
             </details>
           </section>
+          <section id="detail-personnel" class="panel" hidden></section>
           <div id="overview-panels" class="overview-panels">
             <section class="panel trend-panel">
               <div class="panel-heading">
@@ -571,7 +571,6 @@
             <div class="table-scroll">
               <table id="production-table">
                 <colgroup>
-                  <col class="col-entry" />
                   <col class="col-station" />
                   <col class="col-job" />
                   <col class="col-team" />
@@ -583,14 +582,13 @@
                 </colgroup>
                 <thead>
                   <tr>
-                    <th data-i18n="actions"></th>
                     <th data-i18n="lineStation"></th>
                     <th data-i18n="job"></th>
-                    <th data-i18n="assignedStaff"></th>
+                    <th data-i18n="shiftPersonnel"></th>
                     <th class="number" data-i18n="target"></th>
                     <th class="number" data-i18n="actual"></th>
                     <th class="number" data-i18n="gap"></th>
-                    <th data-i18n="issueOwner"></th>
+                    <th data-i18n="issue"></th>
                     <th data-i18n="status"></th>
                   </tr>
                 </thead>
@@ -609,12 +607,28 @@
               </div>
             </div>
           </section>
-          <section id="entry-content" hidden></section>
         </div>
         <section id="help-content" hidden></section>
+        <section id="mes-sync-content" hidden>
+          <div id="mes-sync-management"></div>
+          <details class="panel" id="mes-sync-source-panel">
+            <summary data-i18n="mesSyncSources"></summary>
+            <label
+              ><span data-i18n="mesSyncDate"></span><input type="date" id="mes-sync-date"
+            /></label>
+            <section id="mes-sync-analysis" hidden></section>
+          </details>
+        </section>
         <section id="settings-content" hidden>
           <div class="settings-notice">
             <span data-icon="info"></span><span data-i18n="settingsShared"></span>
+            <a
+              href="/settings/special/amounts"
+              class="button"
+              id="open-price-settings"
+              data-i18n="specialSettings"
+              hidden
+            ></a>
           </div>
           <div id="setup-progress" class="setup-progress"></div>
           <div class="settings-tabs" role="tablist" data-i18n-aria="settings">
@@ -623,12 +637,6 @@
               role="tab"
               data-settings-tab="structure"
               aria-selected="true"
-            ></a>
-            <a
-              href="/settings/daily-targets"
-              role="tab"
-              data-settings-tab="targets"
-              aria-selected="false"
             ></a>
             <a
               href="/settings/people"
@@ -710,6 +718,49 @@
               </button>
             </div>
           </div>
+        </section>
+        <section id="pricing-content" hidden>
+          <div
+            id="special-settings-tabs"
+            class="settings-tabs"
+            role="tablist"
+            data-i18n-aria="specialSettings"
+          ></div>
+          <section class="panel amount-panel" data-special-page="amounts">
+            <div id="pricing-error" class="error-banner" role="alert" hidden></div>
+            <form id="pricing-add" class="amount-add">
+              <div id="pricing-model-field" class="amount-model"></div>
+              <input
+                name="usd"
+                class="amount-usd"
+                type="number"
+                inputmode="decimal"
+                min="0"
+                max="999999999.99"
+                step="0.01"
+                required
+                data-i18n-aria="modelPriceUsd"
+                data-i18n-placeholder="modelPriceUsd"
+              />
+              <button type="submit" class="button primary">
+                <span data-icon="plus"></span><span data-i18n="amountAdd"></span>
+              </button>
+            </form>
+            <p class="form-hint" data-i18n="modelPriceHint"></p>
+            <div class="table-scroll">
+              <table class="amount-table">
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th data-i18n="modelPriceUsd"></th>
+                    <th><span class="sr-only" data-i18n="modelPriceDelete"></span></th>
+                  </tr>
+                </thead>
+                <tbody id="pricing-list"></tbody>
+              </table>
+            </div>
+            <p id="pricing-status" class="amount-empty" role="status"></p>
+          </section>
         </section>
         <footer class="page-footer">
           <span><span class="footer-logo">BP PULSE</span><span data-i18n="footer"></span></span

@@ -1,8 +1,12 @@
-import { permissionCodes as userPermissions } from './public/site-messages.js';
+import {
+  featurePermissionCodes,
+  siteAdminPermissionCodes,
+  pricingPermissions,
+} from './public/site-messages.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 export const siteContext = new AsyncLocalStorage();
-export { userPermissions };
+export { featurePermissionCodes, siteAdminPermissionCodes, pricingPermissions };
 export const validSiteId = (value) =>
   (typeof value === 'number' || (typeof value === 'string' && /^[1-9]\d*$/.test(value))) &&
   Number.isSafeInteger(Number(value)) &&
@@ -12,11 +16,16 @@ export function accessError(status, code) {
 }
 export function requirePermission(user, permission) {
   if (!user?.site) throw accessError(403, 'errSiteAccess');
-  if (![...userPermissions, 'settings.manage'].includes(permission))
+  if (!featurePermissionCodes.includes(permission) || !user.permissions.includes(permission))
     throw accessError(403, 'errForbidden');
-  if (user.systemRole === 'system_admin' || user.siteRole === 'site_admin') return;
-  if (!user.permissions.includes(permission)) throw accessError(403, 'errForbidden');
 }
+
+export function requireFinanceAccess(user) {
+  if (!user) throw accessError(401, 'errAuth');
+  if (user.systemRole !== 'system_admin' || user.financeAccess !== true)
+    throw accessError(403, 'errForbidden');
+}
+
 export function requestSiteId() {
   const context = siteContext.getStore();
   if (!context) return 1; // Legacy initialization only, before HTTP is listening.

@@ -1,18 +1,20 @@
-import { replaceMonitorPage, isMonitorPageTurn } from './monitor-carousel.js';
 import { listOrder, byProduction } from './list-order.js';
+import { bulkChoiceMarkup } from './choice-bulk.js';
 import {
   setMonitorNumber,
   fitMonitorNumbers,
+  cardUnitText,
   monitorCard,
   updateMonitorCard,
   rememberMonitorLines,
-  updateStatusFilters,
 } from './monitor-ui.js';
 import { productionStatusText, updateAlertDisplay, updateAlertList } from './alert-display.js';
 import { alertConfig } from './alerts.js';
 import { scheduleCatalog } from './production-schedules.js';
-import { buildLineMonitor, boardPage, defaultPageRotateSeconds } from './monitor.js';
-import { productionIdentityMarkup } from './production-models.js';
+import { buildLineMonitor } from './monitor.js';
+import { productionIdentityMarkup, matchesProductionSelection } from './production-models.js';
+import { filterOverviewLines, renderOverviewFilters } from './overview-filters.js';
+import { localeTags } from './i18n.js';
 
 /** Aggregate by stable interval ID, including intervals retired after a report was saved. */
 export function aggregateMonitorSeries(lines, scheduledSlots) {
@@ -25,16 +27,41 @@ export function aggregateMonitorSeries(lines, scheduledSlots) {
     .sort((a, b) => (a.startAt ?? 0) - (b.startAt ?? 0) || (a.endAt ?? 0) - (b.endAt ?? 0))
     .map((slot) => {
       const values = lines.map((line) => line.series.find((value) => value.id === slot.id));
+      const targets = values.map((value) => value?.target);
+      const unpricedActual = values.some((value) => value?.unpricedActual);
       return {
         slot,
-        target: sum(values.map((value) => value?.target)),
-        actual: sum(values.map((value) => value?.actual)),
+        target: values.some((value) => value?.unpricedTarget) ? null : sum(targets),
+        actual: unpricedActual ? null : sum(values.map((value) => value?.actual)),
+        ...(unpricedActual && { unpricedActual }),
       };
     });
 }
 
 // Keep live row controls and lamp animation nodes stable across quiet polling.
 const cardViews = new WeakMap();
+
+/** Fill only the drawn series; source evidence and alert metrics stay unchanged. */
+function trendDisplayValues(values, now, fillMissing = true) {
+  return values.map((value) => {
+    const state =
+      value.slot?.startAt > now
+        ? 'future'
+        : value.actual == null
+          ? 'missing'
+          : value.actual === 0
+            ? 'zero'
+            : 'received';
+    return {
+      ...value,
+      actual:
+        state === 'future' || value.unpricedActual
+          ? null
+          : (value.actual ?? (fillMissing ? 0 : null)),
+      state,
+    };
+  });
+}
 const detailMetricKeys = [
   'dailyTarget',
   'currentTarget',
@@ -46,7 +73,87 @@ const detailMetricKeys = [
 
 const intervalMetricKeys = ['currentTarget', 'currentActual', 'currentGap'];
 const dailyMetricKeys = ['dailyTarget', 'dailyActual', 'dailyGap'];
+const cumulativeMetricKeys = ['cumulativeTarget', 'cumulativeActual', 'cumulativeGap'];
+export function productionDayMetrics(line, daily) {
+  return {
+    ...line,
+    dailySeries: daily?.series || line.series,
+    dailyTarget: daily?.target ?? null,
+    dailyActual: daily?.actual ?? null,
+    dailyGap:
+      daily?.target == null || daily?.actual == null ? null : daily.actual - daily.target,
+    cumulativeTarget: daily?.cumulativeTarget ?? null,
+    cumulativeActual: daily?.cumulativeActual ?? null,
+    cumulativeGap: daily?.cumulativeGap ?? null,
+  };
+}
 const isGap = (key) => ['currentGap', 'dailyGap', 'cumulativeGap'].includes(key);
+
+export function priceOverview(lines, keys, rates) {
+  const priced = lines.map((line) => {
+    const cents =
+      line.model !== null && Object.hasOwn(rates || {}, line.model) ? rates[line.model] : null;
+    const missing = new Set(
+      keys.filter((key) => {
+        if (cents !== null) return false;
+        const quantities = isGap(key)
+          ? [line[key.replace('Gap', 'Target')], line[key.replace('Gap', 'Actual')]]
+          : [line[key]];
+        return quantities.some((value) => value != null && value !== 0);
+      }),
+    );
+    const convert = (value) =>
+      value == null || cents === null ? null : BigInt(value) * BigInt(cents);
+    const plotCents = (value) => {
+      const amount = convert(value);
+      return amount === null ? null : Number(amount);
+    };
+    return {
+      ...line,
+      ...Object.fromEntries(
+        keys.map((key) => [key, missing.has(key) ? null : convert(line[key])]),
+      ),
+      series: line.series.map((slot) => ({
+        ...slot,
+        actual: plotCents(slot.actual),
+        target: plotCents(slot.target),
+        unpricedActual: !rates || (cents === null && !!slot.actual),
+        unpricedTarget: !rates || (cents === null && !!slot.target),
+      })),
+      missing,
+      unpricedModel: !!rates && !line.lineOnly && cents === null,
+    };
+  });
+  const totals = Object.fromEntries(
+    keys.map((key) => [
+      key,
+      priced.some((line) => line.missing.has(key))
+        ? null
+        : sum(priced.map((line) => line[key])),
+    ]),
+  );
+  for (const key of keys.filter(isGap)) {
+    const target = totals[key.replace('Gap', 'Target')];
+    const actual = totals[key.replace('Gap', 'Actual')];
+    if (target !== undefined && actual !== undefined)
+      totals[key] = target === null || actual === null ? null : actual - target;
+  }
+  const affected = priced.filter((line) => line.missing.size);
+  const hasPricedAmounts = priced.some(
+    (line, index) => !line.unpricedModel && keys.some((key) => !!lines[index][key]),
+  );
+  return {
+    lines: priced,
+    totals,
+    notice: affected.length
+      ? hasPricedAmounts
+        ? 'pricePartial'
+        : 'priceMissing'
+      : rates && !Object.keys(rates).length
+        ? 'priceMissing'
+        : null,
+  };
+}
 
 export function overviewMetricsMarkup(
   metrics,
@@ -65,7 +172,7 @@ export function overviewMetricsMarkup(
               ? 'positive'
               : ''
           : '';
-      return `<span class="production-metric" data-metric="${key}" title="${esc(t(key + 'Help'))}"><small>${esc(t(compactMetrics ? { currentTarget: 'target', dailyTarget: 'target', currentActual: 'actual', dailyActual: 'actual', currentGap: 'gap', dailyGap: 'gap' }[key] || key : key))}</small><b class="${tone}" title="${esc(number(value))}">${difference && value > 0 ? '+' : ''}${number(value)}</b></span>`;
+      return `<span class="production-metric" data-metric="${key}" title="${esc(t(key + 'Help'))}"><small>${esc(t(compactMetrics ? { currentTarget: 'target', dailyTarget: 'target', cumulativeTarget: 'target', currentActual: 'actual', dailyActual: 'actual', cumulativeActual: 'actual', currentGap: 'gap', dailyGap: 'gap', cumulativeGap: 'gap' }[key] || key : key))}</small><b class="${tone}" title="${esc(number(value))}">${difference && value > 0 ? '+' : ''}${number(value)}</b></span>`;
     })
     .join('');
 }
@@ -79,7 +186,15 @@ function updateOverviewMetrics(element, metrics, ctx) {
     const output = element.querySelector(`[data-metric="${key}"] b`);
     if (!output) continue;
     const prefix = isGap(key) && value > 0 ? '+' : '';
-    if (element.classList.contains('line-card')) setMonitorNumber(output, value, ctx, prefix);
+    if (element.classList.contains('line-card'))
+      setMonitorNumber(
+        output,
+        value,
+        ctx,
+        prefix,
+        '',
+        typeof value === 'bigint' ? Number(value) / 100 : value,
+      );
     else {
       output.textContent = prefix + number(value);
       output.title = prefix + number(value);
@@ -87,35 +202,6 @@ function updateOverviewMetrics(element, metrics, ctx) {
     output.className =
       isGap(key) && value != null ? (value < 0 ? 'negative' : value > 0 ? 'positive' : '') : '';
   }
-}
-
-function updateMonitorPager(page, ctx) {
-  const pager = document.querySelector('#board-pagination');
-  pager.hidden = !ctx.board && page.pages <= 1;
-  pager.classList.toggle('single-page', page.pages <= 1);
-  if (!pager.children.length)
-    pager.innerHTML = `<span data-page-count role="status"></span>
-    <button type="button" class="button" data-board-rotation></button><div>
-    <button type="button" class="icon-button" data-page-prev>${ctx.icon('left')}</button>
-    <button type="button" class="icon-button" data-page-next>${ctx.icon('right')}</button></div>`;
-  pager.querySelector('[data-page-count]').textContent = ctx.t('boardPageCount', {
-    page: page.page + 1,
-    pages: page.pages,
-    count: page.total,
-  });
-  for (const [selector, value, key] of [
-    ['[data-page-prev]', page.page - 1, 'previous'],
-    ['[data-page-next]', page.page + 1, 'next'],
-  ]) {
-    const button = pager.querySelector(selector);
-    button.dataset.boardPage = value;
-    button.disabled = value < 0 || value >= page.pages;
-    button.setAttribute('aria-label', ctx.t(key));
-  }
-  const rotation = pager.querySelector('[data-board-rotation]');
-  rotation.hidden = !ctx.paging?.interval || page.pages <= 1;
-  rotation.textContent = ctx.t(ctx.paging?.paused ? 'resumePageRotation' : 'pausePageRotation');
-  rotation.setAttribute('aria-pressed', String(!!ctx.paging?.paused));
 }
 
 export function renderMonitoring(ctx, { chart = true } = {}) {
@@ -127,27 +213,27 @@ export function renderMonitoring(ctx, { chart = true } = {}) {
       ? all
       : buildLineMonitor(config, ctx.dailyRecords, date, 'all', activity, now);
   const dailyTotals = new Map(daily.map((line) => [line.key || line.line, line]));
-  const cardMetricKeys = ctx.metricScope === 'day' ? dailyMetricKeys : intervalMetricKeys;
+  const cardMetricKeys =
+    ctx.metricScope === 'day'
+      ? dailyMetricKeys
+      : ctx.metricScope === 'cumulative'
+        ? cumulativeMetricKeys
+        : intervalMetricKeys;
   const group = config.monitoring.groups.find((g) => g.id === groupId);
-  const grouped = byProduction(all, ctx.language)
+  const grouped = byProduction(all, config.lines)
     .filter((line) => !group || group.lines.includes(line.line))
+    .filter((line) => !ctx.detail || matchesProductionSelection(line, chartLine))
     .map((line) => {
       const daily = dailyTotals.get(line.key || line.line);
-      return {
-        ...line,
-        dailyTarget: daily?.target ?? null,
-        dailyActual: daily?.actual ?? null,
-        dailyGap:
-          daily?.target == null || daily?.actual == null ? null : daily.actual - daily.target,
-      };
-    });
-  updateStatusFilters(document.querySelector('#monitor-status-filters'), grouped, ctx);
-  const lines = grouped.filter(
-    (line) =>
-      !ctx.alertFilter ||
-      ctx.alertFilter === 'all' ||
-      line.unified.severity === ctx.alertFilter,
-  );
+      return productionDayMetrics(line, daily);
+    })
+    // Lines without output this production day (from 08:00) move last; the
+    // stable sort keeps the configured order within each part.
+    .sort((a, b) => Number(!(a.dailyActual > 0)) - Number(!(b.dailyActual > 0)));
+  if (!ctx.detail) renderOverviewFilters(ctx);
+  const lines = ctx.detail
+    ? grouped
+    : filterOverviewLines(grouped, config, ctx.issueFilters, ctx.colorFilters);
   rememberMonitorLines(lines);
   const totals = Object.fromEntries(
     [...new Set([...detailMetricKeys, ...dailyMetricKeys, ...intervalMetricKeys])].map(
@@ -166,78 +252,97 @@ export function renderMonitoring(ctx, { chart = true } = {}) {
     totals.dailyTarget == null || totals.dailyActual == null
       ? null
       : totals.dailyActual - totals.dailyTarget;
+  const priceKeys = [...new Set([...cardMetricKeys, 'cumulativeActual'])];
+  const pricing = ctx.priceMode ? priceOverview(lines, priceKeys, ctx.priceRates) : null;
+  const priceFormat =
+    pricing &&
+    new Intl.NumberFormat(localeTags[ctx.language] || localeTags.en, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  const display = pricing
+    ? {
+        ...ctx,
+        percentNumber: number,
+        number: (value) => {
+          if (value == null) return number(null);
+          if (typeof value !== 'bigint') return priceFormat.format(value / 100);
+          const digits = (value < 0n ? -value : value).toString().padStart(3, '0');
+          return priceFormat.format(
+            (value < 0n ? '-' : '') + digits.slice(0, -2) + '.' + digits.slice(-2),
+          );
+        },
+      }
+    : ctx;
+  // Cards show whole USD so a full value fits the fixed card; summaries and
+  // details keep cents.
+  const wholeFormat =
+    pricing &&
+    new Intl.NumberFormat(localeTags[ctx.language] || localeTags.en, {
+      maximumFractionDigits: 0,
+    });
+  const cardDisplay = pricing
+    ? {
+        ...display,
+        number: (value) =>
+          value == null ? number(null) : wholeFormat.format(Number(value) / 100),
+      }
+    : ctx;
+  const displayTotals = pricing?.totals || totals;
+  const displayLines = pricing?.lines || lines;
+  const notice =
+    pricing &&
+    (ctx.priceError ||
+      (!ctx.priceRates ? t('accessLoading') : pricing.notice ? t(pricing.notice) : ''));
+  const priceStatus = notice ? 'USD · ' + notice : 'USD';
   const cards = document.querySelector('#line-cards');
-  document.querySelector('#alert-summary').textContent = t('alertCount', {
-    count: lines.filter((l) => ['red', 'yellow'].includes(l.unified.severity)).length,
-  });
-  ctx.paging?.update(
-    lines.map((line) => line.key || line.line),
-    [date, shift, groupId, ctx.alertFilter],
-    config.monitoring.pageRotateSeconds ?? defaultPageRotateSeconds,
-    ctx.now,
-    ctx.boardSize,
-  );
-  // Keep the expanded unit on its page. Fullscreen dedicates the remaining
-  // height to that unit; closing restores its page in the usual line order.
-  const focusKey = ctx.expansionKey || ctx.focusKey;
-  const editingIndex = focusKey
-    ? lines.findIndex((line) => (line.key || line.line) === focusKey)
-    : -1;
-  const page = boardPage(
-      lines,
-      editingIndex >= 0
-        ? Math.floor(editingIndex / ctx.boardSize)
-        : (ctx.paging?.page ?? ctx.boardPage),
-      ctx.boardSize,
-    ),
-    cardLines = page.lines;
-  if (editingIndex >= 0 && ctx.paging) ctx.paging.page = page.page;
+  const cardLines = lines;
   const viewKey = JSON.stringify([
     cardLines.map((line) => line.key || line.line),
     date,
     ctx.metricScope,
     ctx.board,
+    ctx.priceMode,
+    ctx.language,
     t('achievementRate'),
-    ctx.alertFilter,
     grouped.length,
   ]);
   const previous = cardViews.get(cards);
-  const view = {
-    key: viewKey,
-    revision: ctx.paging?.motionRevision,
-    page: page.page,
-    signature: ctx.paging?.signature,
-    size: ctx.boardSize,
-    board: ctx.board,
-    metric: ctx.metricScope,
-    language: ctx.language,
-  };
+  const view = { key: viewKey };
   const changed = previous?.key !== viewKey;
   if (changed) {
     const markup =
       cardLines
-        .map((line) =>
+        .map((line, index) =>
           monitorCard(
             line,
             ctx,
-            overviewMetricsMarkup(line, { ...ctx, compactMetrics: true }, cardMetricKeys),
+            overviewMetricsMarkup(
+              displayLines[index],
+              { ...cardDisplay, compactMetrics: true },
+              cardMetricKeys,
+            ),
           ),
         )
         .join('') ||
       `<div class="empty-cell">${esc(t(grouped.length ? 'noMatchingLines' : 'emptyGroup'))}</div>`;
-    replaceMonitorPage(cards, markup, {
-      animate: isMonitorPageTurn(previous, view),
-      direction: ctx.paging?.direction || 1,
-    });
+    cards.innerHTML = markup;
   }
   cardViews.set(cards, view);
   for (const [index, line] of cardLines.entries()) {
-    updateOverviewMetrics(cards.children[index], line, ctx);
-    updateMonitorCard(cards.children[index], line, ctx);
+    const card = cards.children[index];
+    updateOverviewMetrics(card, displayLines[index], cardDisplay);
+    updateMonitorCard(card, line, ctx);
+    const unit = card.querySelector('[data-line-unit]');
+    if (unit) {
+      const message = cardUnitText(t, ctx.priceMode, !!displayLines[index].unpricedModel);
+      if (unit.textContent !== message) unit.textContent = unit.title = message;
+    }
   }
-  ctx.editor?.sync();
-  fitMonitorNumbers(cards, ctx);
+  fitMonitorNumbers(cards);
   // Batch text writes before measuring plots; hidden dashboards need no plot work.
+  // Trends always plot quantities, so switching to amounts never changes them.
+  const quantityTrend = { ...ctx, priceMode: false };
   for (const [index, line] of cardLines.entries()) {
     const plot = cards.children[index]?.querySelector('.line-trend');
     const geometry = plot?.querySelector('svg')?.viewBox.baseVal;
@@ -254,16 +359,22 @@ export function renderMonitoring(ctx, { chart = true } = {}) {
     ) {
       renderTrend(
         plot,
-        line.series.map((value) => ({ ...value, slot: value })),
-        ctx,
+        line.series.map((value) => ({
+          ...value,
+          target: value.target,
+          slot: value,
+        })),
+        quantityTrend,
         true,
       );
     }
   }
-  updateMonitorPager(page, ctx);
   updatePageAlerts(lines, chartLine, ctx);
   if (!chart) {
-    updateOverviewMetrics(document.querySelector('#group-summary'), totals, ctx);
+    updateOverviewMetrics(document.querySelector('#group-summary'), displayTotals, display);
+    const status = document.querySelector('.overview-price-status');
+    if (pricing && status && status.textContent !== priceStatus)
+      status.textContent = priceStatus;
     const dialog = document.querySelector('#line-detail-dialog[open]');
     const detailKey = dialog?.querySelector('[data-detail-line]')?.dataset.detailLine;
     const detail = lines.find((line) => (line.key || line.line) === detailKey);
@@ -276,49 +387,55 @@ export function renderMonitoring(ctx, { chart = true } = {}) {
     }
     return;
   }
+  document.querySelector('#group-summary-title').textContent = group?.name || t('allGroups');
   document.querySelector('#group-summary').innerHTML =
-    '<div class="group-heading">' +
-    ctx.icon('layers') +
-    '<div><small>' +
-    esc(t('groupTotals')) +
-    '</small><h2>' +
-    esc(group?.name || t('allGroups')) +
-    '</h2></div></div><div class="group-summary-values">' +
-    overviewMetricsMarkup(totals, ctx, cardMetricKeys) +
-    '</div><span class="current-interval" id="current-interval"></span>';
+    overviewMetricsMarkup(displayTotals, display, cardMetricKeys) +
+    (pricing
+      ? `<span class="overview-price-status" role="status">${esc(priceStatus)}</span>`
+      : '');
   const production = scheduleCatalog(config, shift, [
     ...new Set(lines.map((line) => line.line)),
   ]).filter((s) => s.kind === 'production');
   const trend = document.querySelector('#group-trend');
-  renderTrend(trend, aggregateMonitorSeries(lines, production), ctx);
-  document.querySelector('#output-share').innerHTML = shareMarkup(
-    lines.map((line) => ({ ...line, actual: line.cumulativeActual })),
-    ctx,
-  );
-  document.querySelector('#refresh-interval').textContent = t('refreshEvery', {
-    seconds: config.monitoring.refreshSeconds,
-  });
+  renderTrend(trend, aggregateMonitorSeries(lines, production), { ...ctx, priceMode: false });
+  const shareMissing = pricing?.lines.some((line) => line.missing.has('cumulativeActual'));
+  const shareNotice = shareMissing || (pricing && !ctx.priceRates) ? notice : '';
+  document.querySelector('#output-share').innerHTML = shareNotice
+    ? `<p class="share-empty">${esc(shareNotice)}</p>`
+    : shareMarkup(
+        displayLines.map((line) => ({ ...line, actual: line.cumulativeActual })),
+        display,
+      );
   document.querySelector('#group-tabs').innerHTML =
-    `<button role="tab" data-group="" class="${!group ? 'selected' : ''}" aria-selected="${!group}">${esc(t('allGroups'))}<small>${all.length}</small></button>` +
-    listOrder(config.monitoring.groups, ctx.language, (group) => group.name, 'groups')
+    `<button role="tab" data-group="" class="${!group ? 'selected' : ''}" aria-selected="${!group}">${esc(t('allGroups'))}<small>${new Set(all.map((line) => line.line)).size}</small></button>` +
+    listOrder(config.monitoring.groups)
       .map(
         (g) =>
-          `<button role="tab" data-group="${esc(g.id)}" class="${group?.id === g.id ? 'selected' : ''}" aria-selected="${group?.id === g.id}">${esc(g.name)}<small>${g.lines.length}</small></button>`,
+          `<button role="tab" data-group="${esc(g.id)}" class="${group?.id === g.id ? 'selected' : ''}" aria-selected="${group?.id === g.id}">${esc(g.name)}<small>${new Set(all.filter((line) => g.lines.includes(line.line)).map((line) => line.line)).size}</small></button>`,
       )
       .join('');
-  const selected = lines.some((l) => (l.key || l.line) === chartLine) ? chartLine : '';
+  const selected = ctx.detail
+    ? chartLine
+    : lines.some((l) => (l.key || l.line) === chartLine)
+      ? chartLine
+      : '';
   document.querySelector('#chart-line').innerHTML =
     `<option value="">${esc(t('allGroups'))}</option>` +
     lines
       .map((l) => `<option value="${esc(l.key || l.line)}">${esc(l.label || l.line)}</option>`)
-      .join('');
+      .join('') +
+    (selected && !lines.some((line) => (line.key || line.line) === selected)
+      ? `<option value="${esc(selected)}">${esc(selected)}</option>`
+      : '');
   document.querySelector('#chart-line').value = selected;
-  const displayed = lines.filter((l) => !selected || (l.key || l.line) === selected);
+  const displayed = lines.filter((l) =>
+    matchesProductionSelection(l, ctx.detail ? chartLine : selected),
+  );
   // A single-line drill-down must not inherit other lines' time axes.
   const detailSlots = scheduleCatalog(config, shift, [
     ...new Set(displayed.map((line) => line.line)),
   ]).filter((slot) => slot.kind === 'production');
-  const values = aggregateMonitorSeries(displayed, detailSlots),
+  const values = trendDisplayValues(aggregateMonitorSeries(displayed, detailSlots), now),
     slots = values.map((value) => value.slot);
   const has = values.some((v) => v.actual !== null || v.target !== null),
     max = Math.max(10, ...values.flatMap((v) => [v.target || 0, v.actual || 0])),
@@ -357,9 +474,24 @@ export function renderMonitoring(ctx, { chart = true } = {}) {
     svg += `<text class="hour-label" data-slot-id="${esc(v.slot.id)}" x="${x(i)}" y="${labelY}" text-anchor="${layout.angle ? 'end' : 'middle'}" ${layout.angle ? `transform="rotate(${layout.angle} ${x(i)} ${labelY})"` : ''}>${layout.compact ? v.slot.start : v.slot.start + ' - ' + v.slot.end}</text>`;
     if (v.actual === null) return;
     const missed = v.target !== null && v.actual < v.target,
-      status = v.target === null ? t('actual') : t(missed ? 'belowTarget' : 'onTarget'),
+      status =
+        v.state === 'missing'
+          ? t('trendMissing')
+          : v.state === 'zero'
+            ? t('trendZero')
+            : v.target === null
+              ? t('actual')
+              : t(missed ? 'belowTarget' : 'onTarget'),
       description = `${v.slot.start}–${v.slot.end} · ${t('target')}: ${number(v.target)} · ${t('actual')}: ${number(v.actual)} · ${status}`;
-    svg += `<g tabindex="0" role="img" data-trend-tip="${esc(description)}" aria-label="${esc(description)}"><title>${esc(description)}</title>${missed ? `<rect x="${x(i) - 4.5}" y="${y(v.actual) - 4.5}" width="9" height="9" transform="rotate(45 ${x(i)} ${y(v.actual)})" class="trend-point point-below"/>` : `<circle cx="${x(i)}" cy="${y(v.actual)}" r="5" class="trend-point ${v.target === null ? 'point-unknown' : 'point-met'}"/>`}</g>`;
+    const marker =
+      v.state === 'missing'
+        ? `<circle cx="${x(i)}" cy="${y(v.actual)}" r="5" class="trend-point point-missing"/>`
+        : v.state === 'zero'
+          ? `<rect x="${x(i) - 4}" y="${y(v.actual) - 4}" width="8" height="8" class="trend-point point-zero"/>`
+          : missed
+            ? `<rect x="${x(i) - 4.5}" y="${y(v.actual) - 4.5}" width="9" height="9" transform="rotate(45 ${x(i)} ${y(v.actual)})" class="trend-point point-below"/>`
+            : `<circle cx="${x(i)}" cy="${y(v.actual)}" r="5" class="trend-point ${v.target === null ? 'point-unknown' : 'point-met'}"/>`;
+    svg += `<g tabindex="0" role="img" data-point-state="${v.state}" data-trend-tip="${esc(description)}" aria-label="${esc(description)}"><title>${esc(description)}</title>${marker}</g>`;
   });
   document.querySelector('#interval-details').innerHTML = values
     .map((v) => {
@@ -379,13 +511,17 @@ export function renderMonitoring(ctx, { chart = true } = {}) {
         '</td><td>' +
         esc(
           t(
-            v.actual === null
-              ? 'waiting'
-              : v.target === null
-                ? 'actual'
-                : gap < 0
-                  ? 'belowTarget'
-                  : 'onTarget',
+            v.state === 'missing'
+              ? 'trendMissing'
+              : v.state === 'zero'
+                ? 'trendZero'
+                : v.actual === null
+                  ? 'waiting'
+                  : v.target === null
+                    ? 'actual'
+                    : gap < 0
+                      ? 'belowTarget'
+                      : 'onTarget',
           ),
         ) +
         '</td></tr>'
@@ -407,17 +543,11 @@ export function groupSettings(ctx) {
     m = draft.monitoring;
   return `<section class="panel monitor-settings-card"><div class="panel-heading"><div><h2>${esc(t('groupsTitle'))}</h2><p>${esc(t('groupsDesc'))}</p></div><button class="button" data-action="add-group">${icon('plus')}${esc(t('addGroup'))}</button></div><div class="group-settings-grid">${listOrder(
     m.groups,
-    ctx.language,
-    (group) => group.name,
-    'groups',
   )
     .map((g) => {
       const i = m.groups.indexOf(g);
-      return `<div class="group-settings"><div><input data-group-name="${i}" value="${esc(g.name)}" maxlength="60" aria-label="${esc(t('groupName'))}"><button class="icon-button" data-action="remove-group" data-index="${i}" aria-label="${esc(t('remove'))} ${esc(g.name)}">${icon('trash')}</button></div><details class="group-line-picker"><summary><span data-group-count="${i}">${esc(t('selectedLineCount', { count: g.lines.length }))}</span>${icon('down')}</summary><div class="group-line-options">${listOrder(
+      return `<div class="group-settings"><div><input data-group-name="${i}" value="${esc(g.name)}" maxlength="60" aria-label="${esc(t('groupName'))}"><button class="icon-button" data-action="remove-group" data-index="${i}" aria-label="${esc(t('remove'))} ${esc(g.name)}">${icon('trash')}</button></div><details class="group-line-picker"><summary><span data-group-count="${i}">${esc(t('selectedLineCount', { count: g.lines.length }))}</span>${icon('down')}</summary>${bulkChoiceMarkup(ctx.language, esc)}<div class="group-line-options">${listOrder(
         draft.lines,
-        ctx.language,
-        undefined,
-        'lines',
       )
         .map(
           (line) =>
@@ -455,12 +585,6 @@ function alertControls({ draft, t, esc }) {
     m.refreshSeconds +
     '"></label><p>' +
     esc(t('refreshDesc')) +
-    '</p><label>' +
-    esc(t('pageRotateSeconds')) +
-    '<input id="page-rotate-seconds" type="number" min="0" max="3600" step="1" value="' +
-    (m.pageRotateSeconds ?? defaultPageRotateSeconds) +
-    '"></label><p>' +
-    esc(t('pageRotateHelp')) +
     '</p><p>' +
     esc(t('ruleEnabledHint')) +
     '</p></section>'
@@ -469,17 +593,18 @@ function alertControls({ draft, t, esc }) {
 
 export function sum(values) {
   const present = values.filter((v) => v !== null && v !== undefined);
-  return present.length ? present.reduce((a, b) => a + b, 0) : null;
+  return present.length ? present.reduce((a, b) => a + b) : null;
 }
 export function outputShares(lines) {
-  const total = lines.reduce((a, l) => a + Math.max(0, l.actual || 0), 0);
+  const nonnegative = (value) => Math.max(0, Number(value ?? 0));
+  const total = lines.reduce((a, l) => a + nonnegative(l.actual), 0);
   return lines.map((l) => ({
     line: l.label || l.line,
     actual: l.actual,
-    percent: total ? (Math.max(0, l.actual || 0) / total) * 100 : 0,
+    percent: total ? (nonnegative(l.actual) / total) * 100 : 0,
   }));
 }
-function shareMarkup(lines, { t, esc, number }) {
+function shareMarkup(lines, { t, esc, number, percentNumber = number }) {
   const shares = outputShares(lines),
     total = sum(lines.map((l) => l.actual)),
     palette = [
@@ -511,7 +636,7 @@ function shareMarkup(lines, { t, esc, number }) {
         '" transform="rotate(-90 80 80)"><title>' +
         esc(l.label || l.line) +
         ': ' +
-        number(l.percent.toFixed(1)) +
+        percentNumber(l.percent.toFixed(1)) +
         '%</title></circle>';
       offset += l.percent;
       return arc;
@@ -535,7 +660,7 @@ function shareMarkup(lines, { t, esc, number }) {
           '"/></svg>' +
           productionIdentityMarkup(lines[i], esc) +
           '<strong>' +
-          number(l.percent.toFixed(1)) +
+          percentNumber(l.percent.toFixed(1)) +
           '%</strong><small>' +
           number(l.actual) +
           '</small></div>',
@@ -561,12 +686,18 @@ export function renderTrend(container, values, context, mini = false) {
   container.scrollLeft = scrollLeft;
 }
 
-export function trendSvg(values, { t, esc, number, trendSize }, mini = false) {
+export function trendSvg(
+  values,
+  { t, esc, number, trendSize, config, priceMode, now = Date.now() },
+  mini = false,
+) {
+  values = trendDisplayValues(values, now, !priceMode);
+  const clockHours = config?.mesReporting === true;
   const left = mini ? 14 : 48,
     right = mini ? 14 : 24,
     // HH:MM labels need 48 CSS pixels per interval, including a visible gap.
     // Keep every interval; expanding the plot is preferable to shrinking text.
-    minimumWidth = left + right + Math.max(0, values.length - 1) * 48,
+    minimumWidth = left + right + Math.max(0, values.length - 1) * (clockHours ? 22 : 48),
     w = mini ? trendSize?.width || 310 : Math.max(trendSize?.width || 700, minimumWidth),
     h = trendSize?.height || (mini ? 82 : 230),
     top = mini ? 6 : 16,
@@ -579,6 +710,12 @@ export function trendSvg(values, { t, esc, number, trendSize }, mini = false) {
       values.length > 1 ? left + (i * (w - left - right)) / (values.length - 1) : w / 2,
     y = (v) => top + (h - top - bottom) * (1 - v / max),
     has = values.some((v) => v.actual != null || v.target != null);
+  const labelEvery = clockHours
+    ? Math.max(
+        1,
+        Math.ceil(48 / Math.max(1, (w - left - right) / Math.max(1, values.length - 1))),
+      )
+    : 1;
   let svg =
     '<svg class="' +
     (mini ? 'mini-trend' : 'group-trend-svg') +
@@ -590,7 +727,7 @@ export function trendSvg(values, { t, esc, number, trendSize }, mini = false) {
     ' ' +
     h +
     '" role="img" aria-label="' +
-    esc(t('hourlyTrend')) +
+    esc(t('hourlyTrend') + (priceMode ? ' (USD)' : '')) +
     '">';
   for (let i = 0; !mini && i < 3; i++) {
     const yy = top + (i * (h - top - bottom)) / 2;
@@ -627,7 +764,10 @@ export function trendSvg(values, { t, esc, number, trendSize }, mini = false) {
     svg += '<path class="trend-' + key + '" fill="none" d="' + path + '"/>';
   }
   values.forEach((v, i) => {
-    if (!mini) {
+    if (
+      !mini &&
+      (i === values.length - 1 || (i % labelEvery === 0 && values.length - 1 - i >= labelEvery))
+    ) {
       svg += `<text class="trend-time-label" x="${x(i)}" y="${h - 5}" text-anchor="middle">${esc(v.slot?.start || '')}</text>`;
     }
     if (v.actual == null) return;
@@ -643,33 +783,36 @@ export function trendSvg(values, { t, esc, number, trendSize }, mini = false) {
         ': ' +
         number(v.actual) +
         ' | ' +
-        t(v.target == null ? 'actual' : below ? 'belowTarget' : 'onTarget');
+        t(
+          v.state === 'missing'
+            ? 'trendMissing'
+            : v.state === 'zero'
+              ? 'trendZero'
+              : v.target == null
+                ? 'actual'
+                : below
+                  ? 'belowTarget'
+                  : 'onTarget',
+        );
+    const marker =
+      v.state === 'missing'
+        ? `<circle class="trend-point point-missing" cx="${x(i)}" cy="${y(v.actual)}" r="${mini ? 3.5 : 5}"/>`
+        : v.state === 'zero'
+          ? `<rect class="trend-point point-zero" x="${x(i) - 3.5}" y="${y(v.actual) - 3.5}" width="7" height="7"/>`
+          : below
+            ? `<rect class="trend-point point-below" x="${x(i) - 3.5}" y="${y(v.actual) - 3.5}" width="7" height="7" transform="rotate(45 ${x(i)} ${y(v.actual)})"/>`
+            : `<circle class="trend-point ${v.target == null ? 'point-unknown' : 'point-met'}" cx="${x(i)}" cy="${y(v.actual)}" r="${mini ? 2.5 : 4}"/>`;
     svg +=
-      '<g><title>' +
+      '<g data-point-state="' +
+      v.state +
+      '"><title>' +
       esc(description) +
       '</title>' +
-      (below
-        ? '<rect class="trend-point point-below" x="' +
-          (x(i) - 3.5) +
-          '" y="' +
-          (y(v.actual) - 3.5) +
-          '" width="7" height="7" transform="rotate(45 ' +
-          x(i) +
-          ' ' +
-          y(v.actual) +
-          ')"/>'
-        : '<circle class="trend-point ' +
-          (v.target == null ? 'point-unknown' : 'point-met') +
-          '" cx="' +
-          x(i) +
-          '" cy="' +
-          y(v.actual) +
-          '" r="' +
-          (mini ? 2.5 : 4) +
-          '"/>') +
+      marker +
       '</g>';
   });
   values.forEach((v, i) => {
+    if (v.slot?.startAt > now) return;
     const step = (w - left - right) / Math.max(1, values.length - 1),
       start = values.length === 1 ? left : Math.max(left, x(i) - step / 2),
       end = values.length === 1 ? w - right : Math.min(w - right, x(i) + step / 2),
@@ -687,13 +830,17 @@ export function trendSvg(values, { t, esc, number, trendSize }, mini = false) {
         number(v.actual) +
         '\n' +
         t(
-          v.actual == null
-            ? 'waiting'
-            : v.target == null
-              ? 'actual'
-              : v.actual < v.target
-                ? 'belowTarget'
-                : 'onTarget',
+          v.state === 'missing'
+            ? 'trendMissing'
+            : v.state === 'zero'
+              ? 'trendZero'
+              : v.actual == null
+                ? 'waiting'
+                : v.target == null
+                  ? 'actual'
+                  : v.actual < v.target
+                    ? 'belowTarget'
+                    : 'onTarget',
         );
     svg +=
       '<rect class="trend-hit" x="' +

@@ -5,11 +5,32 @@ import {
   rotatedReason,
   alertReasonText,
   productionStatusText,
+  updateAlertDisplay,
 } from '../public/alert-display.js';
 import { scheduleIssues, schedulePreview } from '../public/schedule-preview.js';
 import { locales, translate } from '../public/i18n.js';
 const hour = 3600000,
   base = Date.parse('2026-11-04T08:00:00+07:00');
+
+test('detail lamps use the selected color and respect a disabled blink setting', () => {
+  const element = { dataset: {} };
+  const line = {
+    key: 'lamp-test',
+    date: '2026-12-01',
+    blink: false,
+    unified: {
+      severity: 'yellow',
+      results: [{ color: 'purple', key: 'alertLegacyOK', params: {} }],
+      reasons: [],
+    },
+  };
+  updateAlertDisplay(element, line, (key) => key, base);
+  assert.equal(element.dataset.color, 'purple');
+  assert.equal(element.dataset.blink, 'false');
+  line.blink = true;
+  updateAlertDisplay(element, line, (key) => key, base);
+  assert.equal(element.dataset.blink, 'true');
+});
 const slot = (id, start, end, actual, target = 100) => ({
   id,
   start: `${8 + start}:00`,
@@ -231,6 +252,24 @@ test('schedule diagnostics catch overlap, invalid duration and clock times acros
   }
 });
 
+test('schedule target preview always uses manual targets despite a retired API source flag', () => {
+  const config = {
+    lines: ['L'],
+    productionUnits: [{ line: 'L', model: 'M', dailyTarget: 240 }],
+  };
+  const schedules = {
+    day: [{ id: 'd', kind: 'production', start: '08:00', end: '09:00' }],
+    night: [{ id: 'n', kind: 'production', start: '20:00', end: '21:00' }],
+  };
+  const options = { t: (key) => translate('en', key), esc: String };
+  assert.match(schedulePreview(config, schedules, 'L', options), /<td>120<\/td>/);
+  config.mesTargetSources = { L: 'api' };
+  const apiPreview = schedulePreview(config, schedules, 'L', options);
+  assert.match(apiPreview, /<td>120<\/td>/);
+  assert.equal(apiPreview, schedulePreview(config, schedules, 'L', options));
+  assert.equal(config.productionUnits[0].dailyTarget, 240);
+});
+
 test('duplicate legacy thresholds collapse to one most-severe reason and unknown targets cannot be green', () => {
   const alert = evaluate(null, {
     legacyEnabled: true,
@@ -313,10 +352,9 @@ test('overnight source monitoring keeps midnight, break and whole-day alert calc
     {},
     Date.parse('2026-11-05T02:20:00+07:00'),
   )[0];
-  assert.equal(
-    afterEnd.unified.results.find((result) => result.id === 'reporting').severity,
-    'red',
-  );
+  assert.equal(afterEnd.unified.severity, 'disabled');
+  assert.equal(afterEnd.productionState, 'completed');
+  assert.equal(afterEnd.blink, false);
 });
 
 test('an aggregate source with a missing station report cannot masquerade as confirmed output', async () => {
@@ -326,7 +364,10 @@ test('an aggregate source with a missing station report cannot masquerade as con
     rows: [1, 2].map((id) => ({ id, line: 'L', model: 'M', active: true })),
     productionUnits: [{ line: 'L', model: 'M', dailyTarget: 100 }],
     schedules: {
-      day: [{ id: 'd', kind: 'production', start: '08:00', end: '09:00' }],
+      day: [
+        { id: 'd', kind: 'production', start: '08:00', end: '09:00' },
+        { id: 'd2', kind: 'production', start: '09:00', end: '10:00' },
+      ],
       night: [],
     },
   };
@@ -419,15 +460,15 @@ test('archived alerts use the saved schedule without inventing missing intervals
     {},
     Date.parse('2026-11-05T12:00:00+07:00'),
   )[0];
-  assert.equal(line.unified.severity, 'green');
-  assert.equal(
-    line.unified.results.find((result) => result.id === 'completion').params.remaining,
-    0,
+  assert.equal(line.unified.severity, 'disabled');
+  assert.equal(line.productionState, 'completed');
+  assert.equal(line.actual, 100);
+  assert.equal(line.plan.target, 100);
+  assert.deepEqual(
+    line.series.filter((slot) => slot.actual !== null).map((slot) => slot.id),
+    ['old'],
   );
-  assert.equal(
-    line.unified.results.find((result) => result.id === 'reporting').severity,
-    'green',
-  );
+  assert.equal(line.blink, false);
 });
 
 test('a night shift starting after midnight keeps the production-day date when filtered alone', async () => {
@@ -466,7 +507,8 @@ test('a night shift starting after midnight keeps the production-day date when f
     now,
   )[0];
   assert.equal(line.series[0].startAt, Date.parse('2026-11-05T00:00:00+07:00'));
-  assert.equal(line.unified.results[0].severity, 'green'); // Still unfinished, not overdue.
+  assert.equal(line.unified.severity, 'disabled'); // Not started, not overdue.
+  assert.equal(line.productionState, 'notStarted');
 });
 
 test('reason percentages retain enough precision to explain a threshold crossing', () => {
@@ -477,4 +519,29 @@ test('reason percentages retain enough precision to explain a threshold crossing
   const risk = evaluate('completion', { plannedUPH: 100 / 1.10001 });
   assert.equal(risk.severity, 'red');
   assert.equal(risk.results[0].params.rate, '110.001');
+});
+
+test('every numeric zero is reported and legacy provenance has no effect', () => {
+  const window = { id: 'p', startAt: 0, endAt: 3600000 };
+  const settings = alertConfig({}).reporting;
+  const rules = {
+    performance: { enabled: false, green: 95, red: 85 },
+    completion: { enabled: false, green: 100, red: 110 },
+    reporting: { ...settings, enabled: true },
+  };
+  const input = {
+    series: [{ ...window, target: 10, actual: 0, actualAutoFilled: true }],
+    windows: [window],
+    now: 7200000,
+    settings: rules,
+  };
+  assert.equal(
+    evaluateAlerts(input).results.find((item) => item.id === 'reporting').severity,
+    'green',
+  );
+  input.series[0].actualAutoFilled = false;
+  assert.equal(
+    evaluateAlerts(input).results.find((item) => item.id === 'reporting').severity,
+    'green',
+  );
 });

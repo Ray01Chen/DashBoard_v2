@@ -1,301 +1,542 @@
-import { navigateView } from './navigation-audit.mjs';
-/** Exercise real login cookies, administration forms and site-scoped APIs in the
- * disposable smoke database. No production data or browser storage is seeded. */
 import assert from 'node:assert/strict';
-import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { translate } from '../public/i18n.js';
+import { featurePermissionCodes, pricingPermissions } from '../public/site-messages.js';
 
-export async function auditSiteManagement({
-  browser,
-  baseURL,
-  root,
-  screenshots,
-  record,
-  errors,
-}) {
-  const admin = await browser.newContext({ viewport: { width: 1366, height: 900 } }),
-    page = await admin.newPage();
-  const contexts = [admin];
-  const watch = (page) => page.on('pageerror', (error) => errors.push(error.message));
-  watch(page);
-  const json = async (response, status = 200) => {
-    assert.equal(response.status(), status, await response.text());
+const screens = [
+  [1920, 1080],
+  [1366, 768],
+  [768, 1024],
+  [390, 844],
+];
+const languages = ['zh', 'en', 'th'];
+
+async function checkResponsive(page, check, fullscreen = false) {
+  for (const [width, height] of screens) {
+    await page.setViewportSize({ width, height });
+    if (fullscreen) await page.locator('#enter-fullscreen').click();
+    for (const language of languages) {
+      await page.locator('#language-select').selectOption(language);
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+        `Page overflow at ${width}×${height} (${language})`,
+      );
+      await check(width, language);
+    }
+    if (fullscreen) await page.locator('#exit-fullscreen').click();
+  }
+}
+
+export async function auditSiteManagement({ browser, baseURL, productionDate }) {
+  const admin = await browser.newContext();
+  const user = await browser.newContext();
+  const recipient = await browser.newContext();
+  const errors = [];
+  const read = async (context, resource) => {
+    const response = await context.request.get(baseURL + resource);
+    assert.equal(response.status(), 200, await response.text());
     return response.json();
   };
-  const send = (context, method, url, data) => context.request[method](baseURL + url, { data });
-  async function switchSite(page, id) {
-    await Promise.all([
-      page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
-      page.locator('#site-select').selectOption(String(id)),
-    ]);
-    await page.locator('body.authenticated').waitFor();
-    await page.waitForFunction(
-      (id) => document.querySelector('#site-select').value === String(id),
-      id,
-    );
-  }
-  try {
-    await page.goto(baseURL + '/administration/sites');
-    await page.locator('#login-username').fill('manager');
-    await page.locator('#login-password').fill('manager');
+  const signIn = async (page, username, password) => {
+    await page.locator('#login-username').fill(username);
+    await page.locator('#login-password').fill(password);
     await page.locator('#login-submit').click();
-    await page.locator('body.authenticated').waitFor();
-    const siteForm = page.locator('[data-access-form="site"]');
-    await siteForm.waitFor();
-    await siteForm.locator('[name="site_code"]').fill('QA-B');
-    await siteForm.locator('[name="site_name"]').fill('Factory B · Phase 1 Access Validation');
-    await siteForm.locator('button[type="submit"]').click();
-    await page.locator('.access-table tr').filter({ hasText: 'QA-B' }).waitFor();
-    const sites = (await json(await admin.request.get(baseURL + '/api/admin/sites'))).sites,
-      siteB = sites.find((site) => site.site_code === 'QA-B'),
-      siteA = sites.find((site) => site.id === 1);
-    assert.ok(siteB);
-    await page.locator(`button[data-access-action="edit-site"][data-id="${siteB.id}"]`).click();
-    await siteForm.locator('[name="site_name"]').fill('Factory B · Access Validation');
-    await siteForm.locator('button[type="submit"]').click();
-    await page
-      .locator('.access-table tr')
-      .filter({ hasText: 'Factory B · Access Validation' })
-      .waitFor();
-    if (screenshots)
-      await page
-        .locator('#administration-content')
-        .screenshot({ path: path.join(root, 'docs/images/site-management.png') });
-    await page
-      .locator(`button[data-access-action="site-users"][data-id="${siteB.id}"]`)
-      .click();
-    const create = page.locator('[data-access-form="create-user"]');
-    await create.waitFor();
-    for (const [name, role] of [
-      ['phase1-site-admin', 'site_admin'],
-      ['phase1-multi', 'user'],
-    ]) {
-      await create.locator('[name="username"]').fill(name);
-      await create.locator('[name="password"]').fill('test-password-123');
-      await create.locator('[name="site_role"]').selectOption(role);
-      await create.locator('button[type="submit"]').click();
-      await page.locator('.access-table tr').filter({ hasText: name }).waitFor();
+  };
+  try {
+    const settings = await admin.newPage();
+    settings.on('pageerror', (error) => errors.push(error.message));
+    await settings.goto(baseURL + '/administration/sites');
+    await signIn(settings, 'manager', 'manager');
+    const form = settings.locator('[data-access-form="site"]');
+    await form.locator('[name="site_code"]').fill('CLEANUP-QA');
+    await form.locator('[name="site_name"]').fill('Cleanup browser test');
+    await form.locator('button[type="submit"]').click();
+    await settings.locator('.access-table tr').filter({ hasText: 'CLEANUP-QA' }).waitFor();
+    const { sites } = await read(admin, '/api/admin/sites');
+    const site = sites.find((item) => item.site_code === 'CLEANUP-QA');
+    assert.ok(site);
+    const manager = (await read(admin, '/api/auth/me')).user;
+    await settings.goto(baseURL + '/administration/users');
+    await settings.locator('[data-access-scope]').selectOption('site');
+    await settings.locator(`[data-access-action="edit-user"][data-id="${manager.id}"]`).click();
+    const managerMembership = settings.locator('[data-access-form="membership"]');
+    await managerMembership.locator('[name="site_id"]').selectOption('1');
+    for (const code of pricingPermissions) {
+      const box = managerMembership.locator(`[data-grant="${code}"]`);
+      assert.equal(await box.isDisabled(), false);
+      if (!(await box.isChecked())) await box.check();
     }
-    const users = (await json(await admin.request.get(baseURL + '/api/admin/users'))).users,
-      multi = users.find((user) => user.username === 'phase1-multi');
-    await page.locator(`button[data-access-action="edit-user"][data-id="${multi.id}"]`).click();
-    const membership = page.locator('[data-access-form="membership"]');
+    const managerSave = settings.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response.url().endsWith(`/api/admin/users/${manager.id}/sites/1`),
+    );
+    await managerMembership.locator('button[type="submit"]').click();
+    assert.equal((await managerSave).status(), 200);
+    const elevatedManager = (await read(admin, '/api/auth/me')).user;
+    assert.ok(pricingPermissions.every((code) => elevatedManager.permissions.includes(code)));
+    await settings.goto(baseURL + '/settings/special/amounts');
+    await settings.locator('[data-price-model]').first().waitFor();
+    assert.equal(await settings.locator('#pricing-content').isVisible(), true);
+    await settings.goto(baseURL + '/administration/sites');
+    await settings
+      .locator('[data-access-action="site-users"][data-id="' + site.id + '"]')
+      .click();
+    const create = settings.locator('[data-access-form="create-user"]');
+    await create.waitFor();
+    assert.deepEqual(
+      await create
+        .locator('[name="system_role"] option')
+        .evaluateAll((options) => options.map((option) => option.value)),
+      ['user', 'system_admin'],
+    );
+    assert.deepEqual(
+      await create
+        .locator('[name="site_role"] option')
+        .evaluateAll((options) => options.map((option) => option.value)),
+      ['user', 'site_user', 'site_admin'],
+    );
+    await create.locator('[name="username"]').fill('cleanup-browser-user');
+    await create.locator('[name="password"]').fill('test-password-123');
+    assert.deepEqual(
+      await create
+        .locator('[data-grant]:visible')
+        .evaluateAll((boxes) => boxes.map((box) => box.dataset.grant)),
+      featurePermissionCodes,
+    );
+    assert.equal(await create.locator('[data-grant="production.read"]').isChecked(), true);
+    assert.equal(await create.locator('[data-grant="production.read"]').isDisabled(), true);
+    for (const code of featurePermissionCodes.filter((code) => code !== 'production.read'))
+      assert.equal(await create.locator(`[data-grant="${code}"]`).isDisabled(), false, code);
+    await create.locator('[data-grant="issues.write"]').check();
+    await create.locator('button[type="submit"]').click();
+    await settings
+      .locator('.access-table tr')
+      .filter({ hasText: 'cleanup-browser-user' })
+      .waitFor();
+
+    const all = await read(admin, '/api/admin/users');
+    const account = all.users.find((item) => item.username === 'cleanup-browser-user');
+    await settings
+      .locator('[data-access-action="edit-user"][data-id="' + account.id + '"]')
+      .click();
+    const membership = settings.locator('[data-access-form="membership"]');
     await membership.locator('[name="site_id"]').selectOption('1');
+    for (const role of ['user', 'site_user', 'site_admin']) {
+      await membership.locator('[name="role"]').selectOption(role);
+      assert.deepEqual(
+        await membership
+          .locator('[data-grant]:visible')
+          .evaluateAll((boxes) => boxes.map((box) => box.dataset.grant)),
+        featurePermissionCodes,
+      );
+    }
     await membership.locator('[name="role"]').selectOption('site_admin');
+    await membership.locator('[data-grant="users.manage"]').check();
+    await membership.locator('[data-grant="pricing.manage"]').check();
+    const saved = settings.waitForResponse(
+      (response) =>
+        response.url().endsWith('/sites/1') && response.request().method() === 'PUT',
+    );
     await membership.locator('button[type="submit"]').click();
-    await page.waitForFunction(() => {
-      const form = document.querySelector('[data-access-form="membership"]');
-      return (
-        form?.elements.site_id.value === '1' &&
-        form.elements.role.value === 'site_admin' &&
-        !form.querySelector('button[type="submit"]').disabled
+    assert.equal((await saved).status(), 200);
+
+    const overview = await user.newPage();
+    overview.on('pageerror', (error) => errors.push(error.message));
+    await overview.goto(baseURL + '/overview');
+    await signIn(overview, 'cleanup-browser-user', 'test-password-123');
+    await overview.locator('#login-site').selectOption(String(site.id));
+    await overview.locator('#login-submit').click();
+    await overview.locator('body.authenticated').waitFor();
+    let session = (await read(user, '/api/auth/me')).user;
+    assert.equal(session.siteRole, 'user');
+    assert.deepEqual(session.permissions, ['production.read', 'issues.write']);
+    assert.equal(await overview.locator('[href="/entry"]').count(), 0);
+    assert.equal(await overview.locator('#export').isVisible(), false);
+    const navigated = overview.waitForNavigation({ waitUntil: 'domcontentloaded' });
+    await overview.locator('#site-select').selectOption('1');
+    await navigated;
+    await overview.locator('body.authenticated').waitFor();
+    session = (await read(user, '/api/auth/me')).user;
+    assert.equal(session.siteRole, 'site_admin');
+    assert.deepEqual(session.permissions, [
+      'production.read',
+      'users.manage',
+      'pricing.manage',
+    ]);
+    assert.equal(await overview.locator('[data-view="settings"]').isVisible(), false);
+    await overview.goto(baseURL + '/administration/users');
+    const localCreate = overview.locator('[data-access-form="create-user"]');
+    await localCreate.waitFor();
+    await overview.locator(`[data-access-action="edit-user"][data-id="${account.id}"]`).click();
+    const ownMembership = overview.locator('[data-access-form="membership"]');
+    for (const code of pricingPermissions) {
+      assert.equal(await ownMembership.locator(`[data-grant="${code}"]`).isChecked(), true);
+      assert.equal(await ownMembership.locator(`[data-grant="${code}"]`).isDisabled(), true);
+    }
+    await overview.locator('[data-access-action="cancel"]').click();
+    await checkResponsive(overview, async (_width, language) => {
+      await localCreate.locator('[data-grant="production.read"]').waitFor();
+      const rows = await localCreate.locator('[data-grant]:visible').evaluateAll((boxes) =>
+        boxes.map((box) => ({
+          key: box.dataset.grant,
+          name: box.parentElement.querySelector('span').firstChild.textContent,
+          reason: box.parentElement.querySelector('small').textContent,
+          disabled: box.disabled,
+          fits: box.parentElement.scrollWidth <= box.parentElement.clientWidth + 1,
+        })),
+      );
+      assert.deepEqual(
+        rows.map(({ key }) => key),
+        featurePermissionCodes,
+      );
+      for (const row of rows) {
+        assert.equal(row.name, translate(language, 'permission_' + row.key.replace('.', '_')));
+        if (row.disabled) assert.ok(row.reason);
+        assert.ok(row.fits, JSON.stringify(row));
+      }
+    });
+    for (const language of ['zh', 'en', 'th']) {
+      await overview.locator('#language-select').selectOption(language);
+      await localCreate.locator('option[value="site_admin"]').waitFor({ state: 'attached' });
+      assert.equal(
+        await localCreate
+          .locator('option[value="site_admin"]')
+          .evaluate((option) => option.disabled),
+        true,
+      );
+      assert.equal(
+        await localCreate.locator('option[value="site_user"]').textContent(),
+        translate(language, 'role_site_user'),
+      );
+      assert.equal(
+        await localCreate.locator('[data-access-role-hint]').textContent(),
+        translate(language, 'accessSiteAdminLocked'),
+      );
+    }
+    await localCreate.locator('[name="site_role"]').selectOption('site_user');
+    await localCreate.locator('[name="username"]').fill('local-browser-pricing');
+    await localCreate.locator('[name="password"]').fill('test-password-123');
+    await localCreate.locator('[data-grant="pricing.manage"]').check();
+    await localCreate.locator('button[type="submit"]').click();
+    const localRow = overview
+      .locator('.access-table tr')
+      .filter({ hasText: 'local-browser-pricing' });
+    await localRow.locator('[data-access-action="edit-user"]').click();
+    const localMember = overview.locator('[data-access-form="membership"]');
+    assert.equal(await localMember.locator('[name="role"]').inputValue(), 'site_user');
+    assert.equal(await localMember.locator('[data-grant="pricing.manage"]').isChecked(), true);
+    await localMember.locator('[name="role"]').selectOption('user');
+    const localSaved = overview.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' && response.url().includes('/api/admin/users/'),
+    );
+    await localMember.locator('button[type="submit"]').click();
+    assert.equal((await localSaved).status(), 200);
+    const { users: localUsers } = await read(user, '/api/admin/users?scope=site');
+    assert.deepEqual(
+      localUsers.find(({ username }) => username === 'local-browser-pricing').memberships[0]
+        .permissions,
+      ['production.read', 'pricing.manage'],
+    );
+    await overview.reload();
+    await localRow.locator('[data-access-action="edit-user"]').click();
+    assert.equal(await localMember.locator('[name="role"]').inputValue(), 'user');
+    assert.equal(await localMember.locator('[data-grant="pricing.manage"]').isChecked(), true);
+    assert.equal(
+      await localMember.locator('[data-grant="settings.manage"]').isChecked(),
+      false,
+    );
+    const localAccount = localUsers.find(
+      ({ username }) => username === 'local-browser-pricing',
+    );
+    const membershipURL = '/api/admin/users/' + localAccount.id + '/sites/1?scope=site';
+    const requestGrant = (context, url, role, permissions) =>
+      context.request.put(baseURL + url, { data: { role, permissions } });
+    assert.equal(
+      (
+        await requestGrant(user, membershipURL, 'site_user', [
+          'production.read',
+          'settings.manage',
+        ])
+      ).status(),
+      403,
+    );
+    assert.equal(
+      (
+        await requestGrant(admin, '/api/admin/users/' + localAccount.id + '/sites/1', 'user', [
+          'production.read',
+          'settings.manage',
+        ])
+      ).status(),
+      200,
+    );
+    assert.equal(
+      (
+        await requestGrant(admin, '/api/admin/users/' + account.id + '/sites/1', 'site_admin', [
+          'production.read',
+          'users.manage',
+          'settings.manage',
+          'data.export',
+          'issues.write',
+          'pricing.manage',
+        ])
+      ).status(),
+      200,
+    );
+    await overview.reload();
+    await localRow.locator('[data-access-action="edit-user"]').click();
+    assert.equal(await localMember.locator('[name="role"]').inputValue(), 'user');
+    assert.equal(await localMember.locator('[data-grant="settings.manage"]').isChecked(), true);
+    for (const permission of ['pricing.manage']) {
+      const checkbox = localMember.locator('[data-grant="' + permission + '"]');
+      if (await checkbox.isChecked()) await checkbox.uncheck();
+    }
+    const saveLocal = async () => {
+      const response = overview.waitForResponse(
+        (reply) => reply.request().method() === 'PUT' && reply.url().endsWith(membershipURL),
+      );
+      await localMember.locator('button[type="submit"]').click();
+      assert.equal((await response).status(), 200);
+      await localMember.waitFor();
+    };
+    await saveLocal();
+    const recipientPage = await recipient.newPage();
+    recipientPage.on('pageerror', (error) => errors.push(error.message));
+    await recipientPage.goto(baseURL + '/settings/appearance');
+    await signIn(recipientPage, 'local-browser-pricing', 'test-password-123');
+    const field = recipientPage.locator('#default-language');
+    await field.waitFor();
+    let delegated = (await read(recipient, '/api/auth/me')).user;
+    assert.deepEqual(delegated.permissions, ['production.read', 'settings.manage']);
+    const config = await read(recipient, '/api/config');
+    const newLanguage = config.language === 'en' ? 'th' : 'en';
+    await field.selectOption(newLanguage);
+    const configSaved = recipientPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' && response.url().endsWith('/api/config'),
+    );
+    await recipientPage.locator('#save-settings').click();
+    assert.equal((await configSaved).status(), 200);
+    await recipientPage.reload();
+    assert.equal(await field.inputValue(), newLanguage);
+    assert.equal(
+      (await recipient.request.get(baseURL + '/api/settings/model-prices')).status(),
+      403,
+    );
+    assert.equal(
+      (await recipient.request.get(baseURL + '/api/production/price-rates')).status(),
+      403,
+    );
+    assert.equal(
+      (
+        await recipient.request.put(baseURL + '/api/config', {
+          data: config,
+          headers: { 'X-Site-ID': String(site.id) },
+        })
+      ).status(),
+      409,
+    );
+    await localMember.locator('[data-grant="settings.manage"]').uncheck();
+    await localMember.locator('[data-grant="pricing.manage"]').check();
+    await saveLocal();
+    await recipientPage.goto(baseURL + '/settings/appearance');
+    await recipientPage.waitForURL('**/overview');
+    delegated = (await read(recipient, '/api/auth/me')).user;
+    assert.deepEqual(delegated.permissions, ['production.read', 'pricing.manage']);
+    assert.equal(
+      (await recipient.request.put(baseURL + '/api/config', { data: config })).status(),
+      403,
+    );
+    await recipientPage.goto(baseURL + '/settings/special/amounts');
+    const price = recipientPage.locator('[data-price-model]').first();
+    await price.locator('input').fill('1.25');
+    const priceSaved = recipientPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'PUT' &&
+        response.url().endsWith('/api/settings/model-prices'),
+    );
+    await price.locator('button[type="submit"]').click();
+    assert.equal((await priceSaved).status(), 200);
+    await recipientPage.reload();
+    assert.equal(await price.locator('input').inputValue(), '1.25');
+    await checkResponsive(recipientPage, async () => {
+      assert.ok(
+        await recipientPage
+          .locator('[data-price-model]')
+          .evaluateAll((forms) =>
+            forms.every(
+              (form) =>
+                form.scrollWidth <= form.clientWidth + 1 &&
+                form.querySelector('input').getBoundingClientRect().right <=
+                  form.getBoundingClientRect().right + 1,
+            ),
+          ),
       );
     });
-    await membership.waitFor();
-    if (screenshots)
-      await membership.screenshot({
-        path: path.join(root, 'docs/images/user-site-access.png'),
+    const model = await price.getAttribute('data-price-model');
+    const clearPrice = await recipient.request.put(baseURL + '/api/settings/model-prices', {
+      data: { model, usd: null },
+    });
+    assert.equal(clearPrice.status(), 200);
+    assert.equal(
+      (await recipient.request.get(baseURL + '/api/production/price-rates')).status(),
+      200,
+    );
+    // One grant edits amounts and shows them on the overview.
+    await recipientPage.goto(baseURL + '/overview');
+    await recipientPage.locator('[data-overview-measure="price"]').click();
+    await recipientPage.locator('.overview-price-status').filter({ hasText: 'USD' }).waitFor();
+    const checkOverview = async (_width, language) => {
+      const status = recipientPage.locator('.overview-price-status');
+      await status.filter({ hasText: translate(language, 'priceMissing') }).waitFor();
+      assert.ok(
+        await recipientPage
+          .locator('.overview-tools')
+          .evaluate((node) => node.scrollWidth <= node.clientWidth + 1),
+      );
+      assert.ok(
+        await recipientPage
+          .locator('.line-card-values small, .line-unit')
+          .evaluateAll((nodes) =>
+            nodes.every(
+              (node) => node.clientWidth === 0 || node.scrollWidth <= node.clientWidth + 1,
+            ),
+          ),
+      );
+    };
+    await checkResponsive(recipientPage, checkOverview);
+    await checkResponsive(recipientPage, checkOverview, true);
+    assert.equal(
+      (await recipient.request.get(baseURL + '/api/settings/model-prices')).status(),
+      200,
+    );
+    await localMember.locator('[data-grant="pricing.manage"]').uncheck();
+    await localMember.locator('[data-grant="data.export"]').check();
+    await localMember.locator('[data-grant="issues.write"]').check();
+    await saveLocal();
+    await recipientPage.reload();
+    await recipientPage.locator('.line-card').first().waitFor();
+    assert.equal(await recipientPage.locator('#overview-measure').isVisible(), false);
+    const reportQuery = '?date=' + (productionDate || '2026-12-01') + '&shift=day';
+    const reportURL = baseURL + '/api/records' + reportQuery;
+    const exportURL = baseURL + '/api/export' + reportQuery;
+    assert.ok(Array.isArray((await read(recipient, '/api/records' + reportQuery)).records));
+    const csv = await recipient.request.get(exportURL);
+    assert.equal(csv.status(), 200);
+    assert.match(csv.headers()['content-type'], /csv/);
+    assert.ok((await csv.text()).length > 0);
+    let issue;
+    if (productionDate) {
+      const mesLine = config.mes.lines.find(
+        (line) => line.enabled !== false && line.hasOutput !== false,
+      );
+      const analysis = await read(
+        recipient,
+        '/api/production/analysis?' +
+          new URLSearchParams({
+            date: productionDate,
+            line: mesLine.name,
+            presentation: 'production',
+          }),
+      );
+      const hour = analysis.stationSeries
+        .flatMap((station) => station.hours)
+        .find((item) => item.startAt <= Date.now());
+      issue = {
+        date: productionDate,
+        lineId: mesLine.id,
+        startAt: hour.startAt,
+        requestId: randomUUID(),
+        issues: [
+          {
+            issueId: config.issuePresets.find((preset) => preset.active).id,
+            description: 'Delegated issue permission check',
+          },
+        ],
+      };
+      const posted = await recipient.request.post(baseURL + '/api/production/issues', {
+        data: issue,
       });
-    // Theme/language changes must keep both admin pages usable at phone widths.
-    const themes = await page
-      .locator('#theme-select option')
-      .evaluateAll((options) => options.map((option) => option.value));
-    for (const language of ['zh', 'en', 'th']) {
-      await page.locator('#language-select').selectOption(language);
-      for (const theme of themes) {
-        await page.locator('#theme-select').selectOption(theme);
-        for (const width of [1366, 390]) {
-          await page.setViewportSize({ width, height: 900 });
-          await page.locator('[data-access-form="membership"]').waitFor();
-          assert.equal(
-            await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-            false,
-            `${language}/${theme}/${width}`,
-          );
-          if (width === 390) await page.locator('#toggle-navigation').click();
-          await navigateView(page, 'sites');
-          await page.locator('[data-access-form="site"]').waitFor();
-          assert.equal(
-            await page.evaluate(() => document.documentElement.scrollWidth > innerWidth),
-            false,
-          );
-          if (width === 390) await page.locator('#toggle-navigation').click();
-          await navigateView(page, 'users');
-          await page.locator('[data-access-form="membership"]').waitFor();
-        }
-      }
+      assert.equal(posted.status(), 200, await posted.text());
+      assert.ok((await posted.json()).ids.length);
     }
-    await page.setViewportSize({ width: 1366, height: 900 });
-    record(
-      'System Admin creates/edits sites and creates users/assigns per-site roles through real forms; administration remains usable in three languages, five themes and desktop/phone widths',
+    await localMember.locator('[data-grant="data.export"]').uncheck();
+    await localMember.locator('[data-grant="issues.write"]').uncheck();
+    await saveLocal();
+    assert.equal((await recipient.request.get(exportURL)).status(), 403);
+    assert.equal(
+      (
+        await recipient.request.post(baseURL + '/api/production/issues', { data: issue || {} })
+      ).status(),
+      403,
+    );
+    assert.equal(
+      (await recipient.request.get(baseURL + '/api/production/price-rates')).status(),
+      403,
+    );
+    await localMember.locator('[data-access-action="revoke"]').click();
+    await overview.locator('#confirm-yes').click();
+    await localRow.waitFor({ state: 'detached' });
+    assert.equal((await recipient.request.get(reportURL)).status(), 403);
+    assert.equal(
+      (
+        await requestGrant(admin, '/api/admin/users/' + account.id + '/sites/1', 'site_admin', [
+          'production.read',
+        ])
+      ).status(),
+      200,
+    );
+    assert.equal(
+      (await user.request.get(baseURL + '/api/admin/users?scope=site')).status(),
+      403,
     );
 
-    // Independent admin session seeds real, visibly distinct production data.
-    const seed = await browser.newContext();
-    contexts.push(seed);
-    await json(
-      await send(seed, 'post', '/api/auth/login', { username: 'manager', password: 'manager' }),
-    );
-    const date = '2099-12-04';
-    async function configure(siteId, line, actual) {
-      await json(await send(seed, 'post', '/api/auth/site', { siteId }));
-      const config = await json(await seed.request.get(baseURL + '/api/config'));
-      Object.assign(config, {
-        lines: [line],
-        models: ['Phase1'],
-        jobs: ['PD'],
-        stations: ['Pack'],
-        personnel: [],
-        productionUnits: [
-          {
-            line,
-            model: 'Phase1',
-            dailyTarget: 100,
-            staffing: { day: [], night: [], owners: [] },
-          },
-        ],
-        rows: [
-          {
-            id: 'new-ui-site',
-            line,
-            model: 'Phase1',
-            job: 'PD',
-            station: 'Pack',
-            active: true,
-            hasOutput: true,
-          },
-        ],
-        lineSchedules: {},
-        scheduleTemplates: [],
-        schedules: {
-          day: [{ id: 'ui-day', kind: 'production', start: '08:00', end: '09:00' }],
-          night: [{ id: 'ui-night', kind: 'production', start: '20:00', end: '21:00' }],
-        },
-      });
-      config.monitoring.groups = [];
-      config.monitoring.rules = [];
-      config.monitoring.unitOutputSources = {};
-      config.monitoring.outputSources = {};
-      const saved = await json(await send(seed, 'put', '/api/config', config)),
-        row = saved.rows.find((row) => row.active);
-      await json(
-        await send(seed, 'put', `/api/records/${row.id}`, {
-          date,
-          shift: 'day',
-          version: 0,
-          configVersion: saved.version,
-          entryMode: true,
-          slots: [
-            { id: saved.schedules.day[0].id, target: 100, actual, issue: line + ' private' },
-          ],
-        }),
+    const accountForm = settings.locator('[data-access-form="user"]');
+    for (const role of ['system_admin', 'user']) {
+      await accountForm.locator('[name="system_role"]').selectOption(role);
+      const changed = settings.waitForResponse(
+        (response) =>
+          response.request().method() === 'PATCH' &&
+          response.url().endsWith('/api/admin/users/' + account.id),
+      );
+      await accountForm.locator('button[type="submit"]').click();
+      assert.equal((await changed).status(), 200);
+      await settings.reload();
+      await settings
+        .locator('[data-access-action="edit-user"][data-id="' + account.id + '"]')
+        .click();
+      assert.equal(await accountForm.locator('[name="system_role"]').inputValue(), role);
+      assert.equal(
+        await membership.locator('[name="role"]').isDisabled(),
+        role === 'system_admin',
       );
     }
-    await configure(1, 'UI-A', 25);
-    await configure(siteB.id, 'UI-B', 70);
-    const user = await browser.newContext({ viewport: { width: 1366, height: 900 } });
-    contexts.push(user);
-    const report = await user.newPage();
-    watch(report);
-    await report.goto(baseURL + '/overview');
-    await report.locator('#login-username').fill('phase1-multi');
-    await report.locator('#login-password').fill('test-password-123');
-    await report.locator('#login-remember').check();
-    await report.locator('#login-submit').click();
-    await report.locator('#login-site-field:not([hidden])').waitFor();
-    assert.equal(await report.locator('#login-site option').count(), 3);
-    await report.locator('#login-site').selectOption(String(siteB.id));
-    if (screenshots)
-      await report
-        .locator('#login-dialog')
-        .screenshot({ path: path.join(root, 'docs/images/login-site-selection.png') });
-    await report.locator('#login-submit').click();
-    await report.locator('body.authenticated').waitFor();
-    assert.equal(await report.locator('[data-view="settings"]').isVisible(), false);
-    assert.equal(await report.locator('#management-nav').isVisible(), false);
-    assert.equal(await report.locator('[data-view="users"]').isVisible(), false);
-    assert.equal(await report.locator('[data-view="entry"]').isVisible(), false);
-    assert.equal(await report.locator('#export').isVisible(), false);
-    assert.equal(await report.locator('[data-view="sites"]').isVisible(), false);
-    await report.locator('#report-date').fill(date);
-    await report.locator('#report-date').dispatchEvent('change');
-    await report.locator('#line-cards .production-line').filter({ hasText: 'UI-B' }).waitFor();
+    const activeAccount = (await read(admin, '/api/admin/users')).users.find(
+      ({ id }) => id === account.id,
+    );
+    const deactivateButton = settings.locator(
+      `[data-access-action="deactivate-user"][data-id="${account.id}"]`,
+    );
     assert.equal(
-      await report
-        .locator('#line-cards .production-line')
-        .allTextContents()
-        .then((values) => values.some((value) => value.includes('UI-A'))),
-      false,
+      await deactivateButton.evaluate((button) => getComputedStyle(button.parentElement).gap),
+      '10px',
     );
-    const cookie = (await user.cookies()).find((cookie) => cookie.name === 'bp_session');
-    assert.ok(cookie.expires > Date.now() / 1000 + 29 * 86400);
-    assert.equal(cookie.httpOnly, true);
-    assert.equal(cookie.sameSite, 'Strict');
-    await switchSite(report, 1);
-    await report.locator('[data-nav-trigger="management"]').click();
-    assert.equal(await report.locator('[data-view="users"]').isVisible(), true);
-    assert.equal(await report.locator('[data-nav-trigger="settings"]').isVisible(), true);
-    assert.equal(await report.locator('[data-view="sites"]').isVisible(), false);
-    assert.equal(await report.locator('#current-site-name').innerText(), siteA.site_name);
-    const detail = await json(await user.request.get(baseURL + '/api/config'));
-    assert.deepEqual(detail.lines, ['UI-A']);
-    const second = await user.newPage();
-    watch(second);
-    await second.goto(baseURL + '/overview');
-    await second.locator('body.authenticated').waitFor();
-    const old = (await json(await user.request.get(baseURL + '/api/auth/me'))).user;
-    await switchSite(report, siteB.id);
-    const stale = await second.evaluate(
-      async ({ siteId, version }) => {
-        const response = await fetch('/api/config', {
-          headers: { 'X-Site-ID': String(siteId), 'X-Site-Version': String(version) },
-        });
-        return { status: response.status, body: await response.json() };
-      },
-      { siteId: old.site.id, version: old.siteVersion },
+    await deactivateButton.click();
+    await settings.locator('#confirm-yes').click();
+    const inactiveAccount = (await read(admin, '/api/admin/users')).users.find(
+      ({ id }) => id === account.id,
     );
-    assert.equal(stale.status, 409);
-    assert.equal(stale.body.code, 'errSiteChanged');
-    await second.close();
-    await report.locator('#logout').click();
-    await report.locator('#login-dialog[open]').waitFor();
-    await report.locator('#login-username').fill('phase1-multi');
-    await report.locator('#login-password').fill('test-password-123');
-    await report.locator('#login-submit').click();
-    await report.locator('body.authenticated').waitFor();
-    assert.equal(await report.locator('#site-select').inputValue(), String(siteB.id));
-    assert.equal(
-      (await user.cookies()).find((cookie) => cookie.name === 'bp_session').expires,
-      -1,
-    );
-    record(
-      'Login site selection, Remember Me, logout/relogin and last-site selection work; switching reloads distinct real site data and changes Site Admin/User menus, while another tab’s old site/epoch is rejected',
-    );
-
-    await json(await send(seed, 'delete', `/api/admin/users/${multi.id}/sites/1`, {}));
-    assert.ok(
-      (await json(await user.request.get(baseURL + '/api/sites'))).sites.every(
-        (site) => site.id !== 1,
-      ),
-    );
-    await json(await send(seed, 'patch', `/api/admin/sites/${siteB.id}`, { is_active: false }));
-    assert.equal((await user.request.get(baseURL + '/api/config')).status(), 403);
-    await report.reload();
-    await report.locator('#login-no-sites:not([hidden])').waitFor();
-    assert.equal(await report.locator('#login-site option').count(), 1);
-    assert.equal(
-      await report.locator('body').evaluate((body) => body.classList.contains('authenticated')),
-      false,
-    );
-    await json(await send(seed, 'patch', `/api/admin/sites/${siteB.id}`, { is_active: true }));
-    await json(await send(seed, 'post', '/api/auth/site', { siteId: siteB.id }));
-    const retained = await json(
-      await seed.request.get(baseURL + `/api/records?date=${date}&shift=day`),
-    );
-    assert.equal(retained.records[0].slots[0].actual, 70);
-    record(
-      'Revoked memberships disappear from active choices immediately; disabling a site blocks existing sessions and shows no authorized site, and re-enabling retains production history',
+    assert.equal(Boolean(inactiveAccount.is_active), false);
+    assert.deepEqual(inactiveAccount.memberships, activeAccount.memberships);
+    assert.equal((await overview.request.get(baseURL + '/api/auth/me')).status(), 401);
+    assert.deepEqual(errors, []);
+    console.log(
+      'Browser: role-independent grants, pricing access, account deactivation and responsive pages passed.',
     );
   } finally {
-    await Promise.all(contexts.map((context) => context.close()));
+    await recipient.close();
+    await user.close();
+    await admin.close();
   }
 }

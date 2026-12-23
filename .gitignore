@@ -16,6 +16,7 @@ node_modules/
 backups/
 *.bak
 *.backup
+*.dump
 /exports/
 
 # Generated development and test output

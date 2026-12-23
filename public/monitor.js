@@ -1,4 +1,10 @@
-import { plannedProduction, lineDailyTarget } from './production-targets.js';
+import {
+  plannedProduction,
+  modelDailyTarget,
+  lineDailyTarget,
+  allocateDailyTarget,
+} from './production-targets.js';
+import { outputStationGroups, explicitOutput } from './mes-config.js';
 import { alertConfig, evaluateAlerts } from './alerts.js';
 import {
   scheduleFor,
@@ -16,7 +22,6 @@ import {
   unitFor,
   stationHasOutput,
 } from './production-models.js';
-export const defaultPageRotateSeconds = 12;
 export const lampColors = ['yellow', 'red', 'blue', 'purple'];
 export function linesForGroup(config, groupId, extra = []) {
   const group = config.monitoring.groups.find((g) => g.id === groupId);
@@ -53,17 +58,6 @@ export function monitoringPeriodState(config, date, shift, now = Date.now()) {
     return 'historicalShift';
   return date < today ? 'historicalShift' : date > today ? 'futureShift' : 'outsideShift';
 }
-export function boardPage(lines, page = 0, size = 7) {
-  size = Math.max(1, Math.min(7, size));
-  const pages = Math.max(1, Math.ceil(lines.length / size)),
-    index = Math.max(0, Math.min(pages - 1, page));
-  return {
-    lines: lines.slice(index * size, index * size + size),
-    page: index,
-    pages,
-    total: lines.length,
-  };
-}
 export function defaultMonitoring(config) {
   const lines = config.lines || [...new Set(config.rows.map((r) => r.line))];
   const groups = [
@@ -91,7 +85,6 @@ export function defaultMonitoring(config) {
     uiVersion: 2,
     ruleControlsVersion: 1,
     refreshSeconds: 10,
-    pageRotateSeconds: defaultPageRotateSeconds,
     alertMode: 'all',
     rules: [
       {
@@ -228,6 +221,14 @@ export function buildLineMonitor(
       ]),
     ).values(),
   ];
+  // Master lines stay visible before an API identity exists. This presentation
+  // placeholder is never persisted as a production unit or a synthetic model.
+  for (const line of config.lines || [])
+    if (!units.some((unit) => unit.line === line))
+      units.push({ line, lineOnly: true, dailyTarget: null });
+  // Missing lines occupy their configured position rather than being appended
+  // after all lines with production data. Personal preferences apply in the UI.
+  units.sort((a, b) => config.lines.indexOf(a.line) - config.lines.indexOf(b.line));
   const daily =
     dailyRecords && shift !== 'all'
       ? new Map(
@@ -239,8 +240,22 @@ export function buildLineMonitor(
       : null;
   return units.map((unit) => {
     const line = unit.line;
+    const mesLine = config.mes?.lines?.find((item) => item.name === line);
+    const explicitSource = !!mesLine && explicitOutput(mesLine);
+    // Hourly reports resolve legacy output choices to explicit station lists first.
+    const configuredGroups = mesLine ? outputStationGroups(config, mesLine) : [];
     const lineConfig = { ...config, schedules: schedulesForLine(config, line) };
     const windows = productionWindows(lineConfig, date, shift);
+    // MES reporting uses complete clock hours, including breaks with real output.
+    // Idle duration still follows only the original productive schedule minutes.
+    const idleSchedule = config.mesReporting && config.mesTargetSchedules?.[line];
+    const idleWindows = idleSchedule
+      ? idleSchedule
+          .filter(
+            (slot) => slot.kind === 'production' && (shift === 'all' || slot.shift === shift),
+          )
+          .map((slot) => intervalWindow(slot, date, idleSchedule[0]?.start || '00:00'))
+      : windows;
     const onBreak = currentScheduleInterval(lineConfig, date, shift, now)?.kind === 'break';
     const active = windows.some((window) => now >= window.startAt && now < window.endAt);
     const firstStart = Math.min(...windows.map((window) => window.startAt));
@@ -253,23 +268,32 @@ export function buildLineMonitor(
       captured = history.find((record) => record.defaultsSnapshot?.outputSource != null),
       configuredSource = outputSourceFor({ ...config, monitoring }, unit);
     const capturedSource = captured?.defaultsSnapshot.outputSource;
-    const source =
-      // An enabled unit follows its selected station immediately. A retired
-      // line/model retains the captured source for historical drill-downs.
-      (config.productionUnits &&
-      unitFor(config, unit) &&
-      lineRows.some((row) => row.id === configuredSource)
-        ? configuredSource
-        : null) ??
-      (capturedSource === 'all' || lineRows.some((row) => row.id === capturedSource)
-        ? capturedSource
-        : null) ??
-      (configuredSource === 'all' || lineRows.some((row) => row.id === configuredSource)
-        ? configuredSource
-        : defaultMonitoring({
-            lines: [line],
-            rows: lineRows.map((row) => ({ ...row, active: true })),
-          }).outputSources[line]);
+    // Several output stations add up; their rows share one target.
+    const sourceIds = explicitSource
+      ? lineRows
+          .filter((row) =>
+            configuredGroups.some((group) => [group.name, group.mesName].includes(row.station)),
+          )
+          .map((row) => row.id)
+      : null;
+    const source = explicitSource
+      ? (sourceIds[0] ?? null)
+      : // An enabled unit follows its selected station immediately. A retired
+        // line/model retains the captured source for historical drill-downs.
+        ((config.productionUnits &&
+        unitFor(config, unit) &&
+        lineRows.some((row) => row.id === configuredSource)
+          ? configuredSource
+          : null) ??
+        (capturedSource === 'all' || lineRows.some((row) => row.id === capturedSource)
+          ? capturedSource
+          : null) ??
+        (configuredSource === 'all' || lineRows.some((row) => row.id === configuredSource)
+          ? configuredSource
+          : defaultMonitoring({
+              lines: [line],
+              rows: lineRows.map((row) => ({ ...row, active: true })),
+            }).outputSources[line]));
     // Replicated line actuals count once in the edited interval. Untouched
     // legacy intervals keep their original independent-station aggregation.
     const sharedOutput =
@@ -283,9 +307,25 @@ export function buildLineMonitor(
           rows: lineRows.map((row) => ({ ...row, active: true })),
         }).outputSources[line]
       : null;
-    const rows = lineRows.filter((row) => source === 'all' || row.id === source),
+    const rows = lineRows.filter((row) =>
+        sourceIds ? sourceIds.includes(row.id) : source === 'all' || row.id === source,
+      ),
+      multiOutput = !!sourceIds && sourceIds.length > 1,
       saved = rows.map((row) => map.get(row.id)).filter(Boolean),
-      slots = new Map(windows.map((slot) => [slot.id, slot]));
+      slots = new Map([
+        ...windows.map((slot) => [slot.id, slot]),
+        ...scheduleFor(lineConfig, null, shift)
+          .filter((slot) => slot.kind === 'break' && slot.includeTarget === true)
+          .map((slot) => [
+            slot.id,
+            intervalWindow(
+              slot,
+              date,
+              scheduleFor(lineConfig, null, 'all')[0]?.start || '00:00',
+            ),
+          ]),
+      ]);
+    const sourceConfigured = rows.length > 0 || configuredGroups.length > 0;
     const activeLine = config.rows.some(
       (row) => row.active !== false && !row.deleted && sameProduction(row, unit),
     );
@@ -299,6 +339,10 @@ export function buildLineMonitor(
         now,
       ).map((slot) => slot.id),
     );
+    const lineOnlyPlan =
+      unit.lineOnly && !isArchivedProductionDate(config, line, date, now)
+        ? allocateDailyTarget(config, lineDailyTarget(config, line), line)
+        : [];
     for (const record of saved.filter((record) => !isDefault(record))) {
       // Captured shifts may start earlier than today's edited schedule. Their
       // original first interval anchors midnight, preserving historical dates.
@@ -308,7 +352,10 @@ export function buildLineMonitor(
         scheduleFor(config, line, shift)[0]?.start ||
         '00:00';
       for (const slot of record.slots)
-        if (slot.kind !== 'break' && (!activeLine || visibleIds.has(slot.id))) {
+        if (
+          (slot.kind !== 'break' || slot.includeTarget === true) &&
+          (!activeLine || visibleIds.has(slot.id))
+        ) {
           const current = slots.get(slot.id);
           const captured = { ...current, ...slot };
           // An after-midnight night shift still belongs to the production day
@@ -324,15 +371,20 @@ export function buildLineMonitor(
     const series = [...slots.values()].map((slot) => {
       let values = saved
         .map((record) => {
-          if (isDefault(record) && !windows.some((window) => window.id === slot.id))
-            return null;
+          if (isDefault(record) && !visibleIds.has(slot.id)) return null;
           const value = record.slots.find((savedSlot) => savedSlot.id === slot.id);
           return value ? { ...value, rowId: record.rowId } : null;
         })
         .filter(Boolean);
       const sharedValues = values.filter((value) => value.rowId === sharedSource);
-      const targets =
-        sharedOutput && values.some((value) => value.targetShared) ? sharedValues : values;
+      const firstTarget = values.find((value) => value.target != null);
+      const targets = multiOutput
+        ? firstTarget
+          ? [firstTarget]
+          : []
+        : sharedOutput && values.some((value) => value.targetShared)
+          ? sharedValues
+          : values;
       const actuals =
         sharedOutput && values.some((value) => value.lineShared) ? sharedValues : values;
       return {
@@ -341,10 +393,16 @@ export function buildLineMonitor(
         end: slot.end,
         startAt: slot.startAt,
         endAt: slot.endAt,
-        target: total(targets.map((s) => s.target)),
+        target:
+          total(targets.map((s) => s.target)) ??
+          lineOnlyPlan.find((item) => item.start === slot.start && item.end === slot.end)
+            ?.target ??
+          null,
         targetComplete:
           targets.length ===
-            (sharedOutput && values.some((value) => value.targetShared) ? 1 : rows.length) &&
+            (multiOutput || (sharedOutput && values.some((value) => value.targetShared))
+              ? 1
+              : rows.length) &&
           targets.length > 0 &&
           targets.every((value) => value.target != null),
         actual: total(actuals.map((s) => s.actual)),
@@ -358,14 +416,61 @@ export function buildLineMonitor(
       };
     });
     const metrics = overviewMetrics(series, now);
+    const observations = rows.map((row) => activity[row.id]).filter(Boolean);
+    const observedSource =
+      config.mesReporting || observations.some((state) => state.observationRequired);
+    const observation = observations
+      .filter((state) => Number.isFinite(Date.parse(state.observedAt)))
+      .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt))[0];
     const timestamps = rows
         .map((r) => activity[r.id]?.lastIncreaseAt)
         .filter(Boolean)
-        .map((v) => Date.parse(v)),
+        .map((v) => Date.parse(v))
+        .filter(Number.isFinite),
       lastIncreaseAt = timestamps.length ? Math.max(...timestamps) : null;
-    const idleSeconds = rows.length
-      ? productiveSeconds(windows, Math.max(firstStart, lastIncreaseAt || firstStart), now)
-      : 0;
+    const comparisonKnown =
+      !observedSource ||
+      (observation &&
+        Number.isFinite(Date.parse(observation.comparedAt)) &&
+        Date.parse(observation.expiresAt) >= now);
+    const baseline = observedSource
+      ? observation &&
+        Date.parse(observation.lastIncreaseAt || observation.observationStartedAt)
+      : lastIncreaseAt || firstStart;
+    const idleSeconds =
+      !comparisonKnown || !Number.isFinite(baseline)
+        ? null
+        : rows.length
+          ? productiveSeconds(idleWindows, Math.max(firstStart, baseline), now)
+          : 0;
+    const periodState = monitoringPeriodState(lineConfig, date, shift, now);
+    const hasProduced =
+      (daily?.get(config.models ? productionKey(unit) : line)?.series || series).some(
+        (slot) => slot.startAt <= now && slot.actual > 0,
+      ) ||
+      (lastIncreaseAt !== null && lastIncreaseAt >= firstStart && lastIncreaseAt <= now);
+    const availability = (config.lineAvailability?.[line] || []).filter(
+      (key) => key !== 'lineConfigurationIncomplete',
+    );
+    const uncertain = availability.some((key) =>
+      ['lineApiFailed', 'lineApiStale', 'lineDataIncomplete'].includes(key),
+    );
+    const inactiveReason =
+      config.mes?.enabled === false ||
+      mesLine?.enabled === false ||
+      (config.rows.some((row) => sameProduction(row, unit)) && !activeLine)
+        ? 'productionStopped'
+        : periodState === 'historicalShift'
+          ? 'slotCompleted'
+          : periodState === 'futureShift'
+            ? 'upcoming'
+            : periodState === 'outsideShift'
+              ? 'unscheduled'
+              : !hasProduced
+                ? uncertain
+                  ? 'productionUnknown'
+                  : 'notStarted'
+                : null;
     // A missing report cannot contribute zero to a target comparison. Legacy
     // gap rules retain their quantity thresholds, using comparable values only.
     const comparable = series.filter(
@@ -384,8 +489,13 @@ export function buildLineMonitor(
       : null;
     const matches = monitoring.rules
       .filter((rule) => {
-        if (!rule.enabled || !rows.length) return false;
-        const value = rule.type === 'gap' ? shortfall : active || onBreak ? idleSeconds : null;
+        if (!rule.enabled || !rows.length || inactiveReason) return false;
+        const value =
+          rule.type === 'gap'
+            ? shortfall
+            : !availability.includes('lineApiFailed') && (active || onBreak)
+              ? idleSeconds
+              : null;
         return (
           value !== null &&
           (rule.comparison === 'gt' ? value > rule.threshold : value >= rule.threshold)
@@ -415,7 +525,7 @@ export function buildLineMonitor(
       ? Math.max(...alertWindows.map((slot) => slot.endAt))
       : null;
     const unified =
-      daily?.get(config.models ? productionKey(unit) : line)?.unified ||
+      (!inactiveReason && daily?.get(config.models ? productionKey(unit) : line)?.unified) ||
       evaluateAlerts({
         series: alertSeries,
         windows: alertWindows,
@@ -429,23 +539,41 @@ export function buildLineMonitor(
         settings: alertConfig(monitoring),
         plannedUPH: plan.uph,
         deadline,
-        available: rows.length > 0,
+        available: sourceConfigured,
+        inactiveReason,
       });
 
     return {
       line,
       date,
+      lineOnly: !!unit.lineOnly,
+      availability,
       unified,
       plan,
       currentSlot: currentScheduleInterval(lineConfig, date, shift, now),
-      periodState: monitoringPeriodState(lineConfig, date, shift, now),
-      model: modelOf(unit),
-      key: config.models ? productionKey(unit) : line,
+      periodState,
+      productionState:
+        inactiveReason === 'slotCompleted' ? 'completed' : inactiveReason || undefined,
+      model: unit.lineOnly ? null : modelOf(unit),
+      modelCode: rows[0]?.mesModelCode || modelOf(unit),
+      key: unit.lineOnly
+        ? JSON.stringify([line, null])
+        : config.models
+          ? productionKey(unit)
+          : line,
       label: config.models ? productionLabel(unit) : line,
       source,
       sharedOutput,
       sourceRows: rows.map((r) => r.id),
-      sourceLabel: source === 'all' ? 'all' : rows[0]?.station || rows[0]?.job || null,
+      sourceLabel:
+        source === 'all'
+          ? 'all'
+          : rows[0]?.station ||
+            rows[0]?.job ||
+            configuredGroups.map((group) => group.name).join(' / ') ||
+            null,
+      sourceConfigured,
+      ...(mesLine?.outputPreset?.length ? { sourcePreset: mesLine.outputPreset } : {}),
       series,
       ...metrics,
       target: total(series.map((s) => s.target)),
@@ -454,15 +582,17 @@ export function buildLineMonitor(
       lastIncreaseAt,
       idleSeconds,
       active,
+      hasProduced,
+      onBreak,
       rule,
       matches,
-      status: ['red', 'yellow', 'green'].includes(unified.severity)
-        ? unified.severity
-        : 'neutral',
-      blink: rule
-        ? rule.blink &&
-          config.rows.some((row) => row.active !== false && sameProduction(row, unit))
-        : ['red', 'yellow'].includes(unified.severity),
+      status:
+        unified.results[0]?.color ||
+        (['red', 'yellow', 'green'].includes(unified.severity) ? unified.severity : 'neutral'),
+      blink:
+        !unified.suppressed &&
+        (unified.results[0]?.blink ?? ['red', 'yellow'].includes(unified.severity)) &&
+        config.rows.some((row) => row.active !== false && sameProduction(row, unit)),
     };
   });
 }
@@ -485,7 +615,9 @@ export function migrateRuleControls(monitoring) {
  * snapshots contain both shifts, including productive intervals with no report. */
 function monitoringPlan(config, unit, records, date, shift, now) {
   let basis = config;
-  let target = lineDailyTarget(config, unit.line, modelOf(unit));
+  let target = config.mesReporting
+    ? unit.dailyTarget
+    : modelDailyTarget(config, unit.line, modelOf(unit));
   if (isArchivedProductionDate(config, unit.line, date, now)) {
     const snapshot = records.find(
       (record) => record.defaultsSnapshot?.productionDay,
@@ -501,4 +633,13 @@ function monitoringPlan(config, unit, records, date, shift, now) {
       null;
   }
   return plannedProduction(basis, target, unit.line, shift);
+}
+
+/** The countdown ticks every second; time-based monitoring states are recomputed
+ * only when the view changes or `interval` ms have passed. Mutates `clock` when due. */
+export function monitorRecomputeDue(clock, view, now, interval = 5000) {
+  if (clock.view === view && now - clock.at < interval) return false;
+  clock.at = now;
+  clock.view = view;
+  return true;
 }

@@ -11,18 +11,8 @@
   margin-bottom: 20px;
 }
 
-.model-assignment-panel {
-  margin: 20px 0;
-  padding: 20px;
-}
-.model-assignment-panel > p {
-  color: var(--muted);
-  line-height: 1.65;
-}
-
 /* Filter first, then select within that job. Bounded candidate and assigned
  * lists keep large directories usable without modifier-key multi-selection. */
-.unit-add-form,
 .staff-add-controls {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -30,16 +20,7 @@
   gap: 12px;
   margin: 16px 0;
 }
-.unit-add-form {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-}
-.unit-add-form > span {
-  grid-column: 1 / -1;
-  color: var(--muted);
-  font-size: 12px;
-}
-.unit-add-form label,
-.unit-list-filter label,
+
 .staffing-filters label,
 .staff-add-controls label {
   display: grid;
@@ -47,8 +28,6 @@
   min-width: 0;
   font-size: 12px;
 }
-.unit-add-form select,
-.unit-list-filter select,
 .staffing-filters select,
 .staff-add-controls select {
   width: 100%;
@@ -61,34 +40,7 @@
   color: var(--ink);
   font: inherit;
 }
-.unit-list-filter {
-  max-width: 320px;
-  margin: 18px 0;
-}
-.unit-assignment-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-.unit-assignment-table th,
-.unit-assignment-table td {
-  text-align: left;
-  padding: 12px 10px;
-  border-bottom: 1px solid var(--line);
-  overflow-wrap: anywhere;
-}
-.unit-assignment-table thead {
-  background: var(--tint);
-}
-.unit-assignment-table .unit-owner-name {
-  display: block;
-  margin: 3px 0;
-}
-.unit-row-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
+
 .staffing-filters {
   display: flex;
   flex-wrap: wrap;
@@ -224,196 +176,6 @@
   flex: 0 0 auto;
 }
 
-@media (max-width: 600px) {
-  .unit-add-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .unit-assignment-table th,
-  .unit-assignment-table td {
-    padding: 10px 6px;
-    font-size: 11px;
-  }
-  .unit-row-actions {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-  .unit-row-actions .button {
-    white-space: normal;
-    min-width: 0;
-  }
-}
-.multi-line-mappings [data-row-field='model'] {
-  margin-top: 8px;
-  min-width: 120px;
-  max-width: 100%;
-}
-.mapping-batch > label {
-  display: grid;
-  gap: 7px;
-  max-width: 360px;
-  margin: 12px 0 20px;
-}
-.mapping-output-source {
-  padding: 0 22px 14px;
-}
-.mapping-output-source label {
-  display: grid;
-  gap: 8px;
-  max-width: 420px;
-  font-size: 12px;
-}
-.mapping-output-source select {
-  width: 100%;
-  min-width: 0;
-  min-height: 40px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--surface, #fff);
-  color: var(--ink);
-  font: inherit;
-}
-.mapping-output-source p {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.mapping-panel > .panel-heading {
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.mapping-inline-hint {
-  padding: 0 22px 14px;
-  margin: 0;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.75;
-}
-.integrated-mappings {
-  width: 100%;
-  min-width: 0;
-  table-layout: fixed;
-}
-.integrated-mappings th,
-.integrated-mappings td {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  vertical-align: top;
-}
-.integrated-mappings th:nth-child(1) {
-  width: 74px;
-}
-.integrated-mappings th:nth-child(2),
-.integrated-mappings th:nth-child(3) {
-  width: 17%;
-}
-.integrated-mappings th:nth-child(4) {
-  width: 24%;
-}
-.integrated-mappings th:nth-child(5) {
-  width: 21%;
-}
-.integrated-mappings th:nth-child(6) {
-  width: 126px;
-}
-.integrated-mappings td:last-child {
-  padding-inline: 8px;
-}
-.integrated-mappings select {
-  width: 100%;
-  min-width: 0;
-}
-.integrated-mappings td .automatic-staff {
-  min-width: 0;
-}
-.mapping-empty td {
-  color: var(--muted);
-  padding-block: 20px;
-}
-.mapping-delete-button {
-  white-space: nowrap;
-  overflow-wrap: normal;
-  gap: 5px;
-  padding: 8px 10px;
-}
-.mapping-order-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.mapping-position {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-}
-.mapping-drag-handle,
-.mapping-order-controls .icon-button {
-  width: 26px;
-  min-width: 26px;
-  min-height: 28px;
-  padding: 3px;
-  font-size: 15px;
-}
-.mapping-drag-handle {
-  cursor: grab;
-  touch-action: none;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  color: var(--primary);
-  background: var(--tint);
-}
-.mapping-drag-handle:active {
-  cursor: grabbing;
-}
-.mapping-order-number {
-  min-width: 14px;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.mapping-dragging {
-  opacity: 0.5;
-}
-.mapping-drop-before > td {
-  box-shadow: inset 0 3px var(--primary);
-}
-.mapping-drop-after > td {
-  box-shadow: inset 0 -3px var(--primary);
-}
-.mapping-new-row {
-  border-top: 2px solid var(--line);
-}
-.mapping-output-toggle {
-  margin-top: 12px;
-}
-.mapping-output-note {
-  display: block;
-  margin-top: 6px;
-  font-size: 11px;
-  color: var(--muted);
-  line-height: 1.6;
-}
-.mapping-new-row .button,
-.integrated-mappings .switch-label {
-  white-space: normal;
-  text-align: left;
-}
-@media (max-width: 850px) {
-  .integrated-mappings td:first-child,
-  .integrated-mappings td:nth-child(4),
-  .integrated-mappings td:nth-child(5),
-  .integrated-mappings td:nth-child(6) {
-    grid-column: 1 / -1;
-  }
-  .mapping-new-position {
-    display: none;
-  }
-  .integrated-mappings td[colspan] {
-    grid-column: 1 / -1;
-  }
-}
-
 .personnel-panel > .panel-heading,
 .staff-line-panel > .panel-heading {
   align-items: center;
@@ -487,9 +249,6 @@
   line-height: 1.8;
 }
 
-.help-intro {
-  margin-bottom: 22px;
-}
 .issue-preset-settings {
   margin-top: 20px;
 }
@@ -534,23 +293,6 @@
   }
 }
 
-.help-role {
-  display: inline-block;
-  border: 1px solid var(--soft-strong);
-  border-radius: 6px;
-  padding: 5px 9px;
-  background: var(--soft);
-  color: var(--primary-dark);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.help-intro > p {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.9;
-}
-
 .help-quick-start {
   padding: 22px 26px;
   margin-bottom: 20px;
@@ -565,11 +307,6 @@
   padding-left: 6px;
   margin: 8px 0;
   line-height: 1.9;
-}
-
-.help-topics {
-  display: grid;
-  gap: 12px;
 }
 
 .help-topic > summary {
@@ -722,29 +459,74 @@
 
 /* Reuse the existing shift target columns; plan details stay secondary rather
  * than multiplying wide per-shift columns on smaller settings screens. */
-.planned-summary {
-  display: grid;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  margin-top: 6px;
+/* Multi-select job picker: a compact trigger and a floating checklist menu. */
+.line-job-picker {
+  min-width: 0;
 }
-.planned-summary small {
-  font-size: 10px;
+.line-job-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 140px;
+  max-width: 220px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
-.target-plan-value .planned-summary {
-  margin-top: 0;
+.line-job-trigger [data-line-job-summary] {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.target-plan-value .planned-summary > span {
-  color: var(--primary-dark);
-  font-size: 15px;
-  font-weight: 600;
+.line-job-trigger:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
-@media (max-width: 750px) {
-  .targets-table .target-plan-value {
-    grid-column: 1 / -1;
-    background: var(--tint);
-    border-radius: 6px;
-  }
+.line-job-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: 260px;
+  padding: 6px;
+  overflow: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--ui-shadow);
+}
+.line-job-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.line-job-menu label:hover {
+  background: var(--tint);
+}
+
+.line-job-menu input[type='checkbox'] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+.line-job-menu label span {
+  white-space: nowrap;
 }

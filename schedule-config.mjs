@@ -26,6 +26,8 @@ export function normalizeSchedules(input, previous, fail, references = []) {
         !timePattern.test(s.end)
       )
         fail(400, 'errTime');
+      if (Object.hasOwn(s, 'includeTarget') && typeof s.includeTarget !== 'boolean')
+        fail(400, 'errSchedule');
       const start = minutes(s.start),
         end = minutes(s.end);
       if (start === end) fail(400, 'errTime');
@@ -54,7 +56,15 @@ export function normalizeSchedules(input, previous, fail, references = []) {
           : reference?.id || `${shift}-${randomUUID()}`;
       if (allIds.has(id)) fail(400, 'errDuplicate');
       allIds.add(id);
-      return { id, kind: s.kind, start: s.start, end: s.end };
+      return {
+        id,
+        kind: s.kind,
+        start: s.start,
+        end: s.end,
+        ...(s.kind === 'break' && Object.hasOwn(s, 'includeTarget')
+          ? { includeTarget: s.includeTarget }
+          : {}),
+      };
     });
     ranges.sort((a, b) => a[0] - b[0]);
     for (let i = 1; i < ranges.length; i++)

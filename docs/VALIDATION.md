@@ -1,3 +1,5 @@
+> 以下為舊版本驗證紀錄，不代表現行功能。現行驗證請見 [PostgreSQL 與 MES 操作說明](./MES_POSTGRES.md)。
+
 # 2026-11-13 實績 0 統一語意、總覽立即重設與主題一致性
 
 - 一般明確儲存才補 0。整日／單班以選定範圍最後一個有效實績（含所有數值 0）為截止，沒有實績就不補；單時段、批次與總覽只補所選時段。補值不改 Target、Issue、休息、截止之後或其他生產單位。
@@ -12,14 +14,14 @@
 
 | 用途 | 檔案 |
 | --- | --- |
-| 補 0、版本與交易寫入 | [actual-completion.mjs](../actual-completion.mjs)、[server.mjs](../server.mjs)、[production-defaults.mjs](../production-defaults.mjs)、[line-production.mjs](../line-production.mjs) |
+| 補 0、版本與交易寫入 | [actual-completion.mjs]、[server.mjs](../server.mjs)、[production-defaults.mjs](../production-defaults.mjs)、[line-production.mjs] |
 | 實績及警報判斷 | [production-models.js](../public/production-models.js)、[alerts.js](../public/alerts.js)、[monitor.js](../public/monitor.js) |
-| 填報及來源機制清理 | [entry.js](../public/entry.js)、[entry.css](../public/entry.css) |
+| 填報及來源機制清理 | [entry.js]、[entry.css] |
 | 總覽恢復、預設目標與視覺 | [overview-inline.js](../public/overview-inline.js)、[production-targets.js](../public/production-targets.js)、[overview-interactions.css](../public/overview-interactions.css)、[interaction-messages.js](../public/interaction-messages.js)、[app.js](../public/app.js) |
-| 單元與 API 整合驗證 | [actual-completion.test.mjs](../tests/actual-completion.test.mjs)、[overview-editor.test.mjs](../tests/overview-editor.test.mjs)、[multi-site.test.mjs](../tests/multi-site.test.mjs) |
-| Chromium 實際操作與版面驗證 | [actual-completion-audit.mjs](../scripts/actual-completion-audit.mjs)、[overview-interaction-audit.mjs](../scripts/overview-interaction-audit.mjs)、[overview-refinement-audit.mjs](../scripts/overview-refinement-audit.mjs) |
+| 單元與 API 整合驗證 | [actual-completion.test.mjs]、[overview-editor.test.mjs]、[multi-site.test.mjs](../tests/multi-site.test.mjs) |
+| Chromium 實際操作與版面驗證 | [actual-completion-audit.mjs]、[overview-interaction-audit.mjs]、[overview-refinement-audit.mjs] |
 | 操作教學與工程說明 | [help.js](../public/help.js)、[中文指南](./USER_GUIDE.md)、[英文指南](./USER_GUIDE.en.md)、[填報員指南](./MEMBER_GUIDE.md)、[程式指南](./CODE_GUIDE.md)、本驗證紀錄 |
-| 操作截圖 | [補 0](./images/actual-completion.png)、[總覽編輯](./images/overview-inline-edit.png)、[立即恢復預設](./images/overview-restore-defaults.png) |
+| 操作截圖 | [補 0]、[總覽編輯]、[立即恢復預設] |
 
 ---
 
@@ -397,7 +399,7 @@ Planned UPH 表示原計畫所需速度；完工風險比較需要加速的程�
 
 包括排序與來源保留、批次覆蓋不同個別值、批次後獨立編輯、只改單欄／零值、版本衝突與非法值整批不寫、精確歷史時段對應、預設目標分配、跨午夜班表、站點獨立儲存／版本、日目標預設不變、舊資料相容、匯入驗證、人員職務連動、同職務多人、配對隔離、角色權限及多語文字。
 
-主要案例：[line-production.test.mjs](../tests/line-production.test.mjs)、[entry-import.test.mjs](../tests/entry-import.test.mjs)、[models.test.mjs](../tests/models.test.mjs)、[workforce-ui.test.mjs](../tests/workforce-ui.test.mjs)、[dashboard-settings.test.mjs](../tests/dashboard-settings.test.mjs)。
+主要案例：[line-production.test.mjs](../tests/line-production.test.mjs)、[entry-import.test.mjs]、[models.test.mjs](../tests/models.test.mjs)、[workforce-ui.test.mjs](../tests/workforce-ui.test.mjs)、[dashboard-settings.test.mjs](../tests/dashboard-settings.test.mjs)。
 
 ## Chrome 完整流程
 

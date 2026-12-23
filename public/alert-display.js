@@ -23,6 +23,7 @@ export function cycleReason(alert, now, identity, date, direction) {
   rotations.get(identity).start = now - next * 5000;
 }
 export function productionState(line, now = Date.now()) {
+  if (line.productionState) return line.productionState;
   const states = {
     activeMonitoring: 'producing',
     breakMonitoring: 'onBreak',
@@ -46,6 +47,8 @@ export function productionStatusText(line, t, now = Date.now()) {
 export function updateAlertDisplay(element, line, t, now) {
   if (!element) return;
   element.dataset.severity = line.unified.severity;
+  element.dataset.color = line.unified.results[0]?.color || line.unified.severity;
+  element.dataset.blink = String(!!line.blink);
   element.textContent =
     t('alertOverall', { state: t('alertState_' + line.unified.severity) }) +
     ' · ' +

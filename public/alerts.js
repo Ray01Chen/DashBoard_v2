@@ -57,7 +57,18 @@ export function evaluateAlerts({
   plannedUPH,
   deadline,
   available = true,
+  inactiveReason = null,
 }) {
+  if (inactiveReason) {
+    const reason = { id: 'inactive', severity: 'disabled', key: inactiveReason, params: {} };
+    return {
+      severity: 'disabled',
+      results: [reason],
+      reasons: [reason],
+      stale: false,
+      suppressed: true,
+    };
+  }
   const results = [];
   const add = (id, severity, key, params = {}) => results.push({ id, severity, key, params });
   const ended = series
@@ -205,18 +216,20 @@ export function evaluateAlerts({
   // Different thresholds for the same legacy condition are one alert; show
   // the most severe matching rule rather than repeating the same shortfall.
   const distinct = new Map();
+  const colorPriority = { red: 4, yellow: 3, purple: 2, blue: 1 };
   for (const rule of [...legacy].sort(
-    (a, b) =>
-      Number(b.color === 'red') - Number(a.color === 'red') || b.threshold - a.threshold,
+    (a, b) => colorPriority[b.color] - colorPriority[a.color] || b.threshold - a.threshold,
   ))
     if (!distinct.has(rule.type)) distinct.set(rule.type, rule);
-  for (const rule of distinct.values())
+  for (const rule of distinct.values()) {
     add(
       'legacy-' + rule.id,
       rule.color === 'red' ? 'red' : 'yellow',
       rule.type === 'gap' ? 'alertGapReason' : 'alertIdleReason',
       { value: rule.value, threshold: rule.threshold, comparison: rule.comparison },
     );
+    Object.assign(results.at(-1), { color: rule.color, blink: rule.blink });
+  }
   const enabled = Object.values(settings).some((rule) => rule.enabled) || legacyEnabled;
   if (legacyEnabled && !legacy.length) {
     const known =
@@ -232,7 +245,11 @@ export function evaluateAlerts({
     });
   }
   const priority = { red: 4, yellow: 3, noData: 2, green: 1 };
-  results.sort((a, b) => priority[b.severity] - priority[a.severity]);
+  results.sort(
+    (a, b) =>
+      priority[b.severity] - priority[a.severity] ||
+      (colorPriority[b.color || b.severity] || 0) - (colorPriority[a.color || a.severity] || 0),
+  );
   const severity = !enabled ? 'disabled' : results[0]?.severity || 'noData';
   const warnings = results.filter((result) => result.severity !== 'green');
   return {

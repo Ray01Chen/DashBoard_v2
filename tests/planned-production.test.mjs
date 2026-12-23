@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { plannedProduction, allocateDailyTarget } from '../public/production-targets.js';
 import { buildLineMonitor, defaultMonitoring } from '../public/monitor.js';
-import { targetsSettingsMarkup } from '../public/workforce-settings.js';
 const schedules = {
   day: [
     { id: 'd1', kind: 'production', start: '08:00', end: '09:00' },
@@ -149,35 +148,16 @@ test('archived plans retain original target and productive time after current se
   const record = { rowId: 1, version: 1, slots, defaultsSnapshot: snapshot };
   const line = buildLineMonitor(config, [record], '2026-11-04', 'all', {}, now)[0];
   assert.deepEqual(line.plan, { target: 600, hours: 6, uph: 100 });
-  assert.equal(line.unified.severity, 'green');
-  assert.equal(
-    line.unified.results[0].params.deadline,
-    Date.parse('2026-11-05T02:30:00+07:00'),
-  );
+  assert.equal(line.unified.severity, 'disabled');
+  assert.equal(line.productionState, 'completed');
+  assert.equal(line.series.at(-1).endAt, Date.parse('2026-11-05T02:30:00+07:00'));
   delete snapshot.productionDay.night;
   assert.equal(
-    buildLineMonitor(config, [record], '2026-11-04', 'all', {}, now)[0].unified.severity,
-    'noData',
+    buildLineMonitor(config, [record], '2026-11-04', 'all', {}, now)[0].plan.target,
+    null,
   );
   delete record.defaultsSnapshot;
   const unknown = buildLineMonitor(config, [record], '2026-11-04', 'all', {}, now)[0];
-  assert.equal(unknown.unified.severity, 'noData');
-});
-test('daily-target settings expose read-only all/day/night plan information in all supported languages', () => {
-  for (const language of ['zh', 'en', 'th']) {
-    const html = targetsSettingsMarkup({ draft: fixture(), esc: String, language });
-    for (const scope of ['all', 'day', 'night']) {
-      assert.match(
-        html,
-        new RegExp(`data-planned-scope="${scope}" data-planned-field="uph">100<`),
-      );
-      assert.match(
-        html,
-        new RegExp(
-          `data-planned-scope="${scope}" data-planned-field="hours">${scope === 'all' ? 6 : 3}<`,
-        ),
-      );
-    }
-    assert.doesNotMatch(html, /<input[^>]*data-planned|effectiveHours|data-capacity/);
-  }
+  assert.equal(unknown.plan.uph, null);
+  assert.equal(unknown.unified.severity, 'disabled');
 });

@@ -1,3 +1,10 @@
+import {
+  postgresTestEnv,
+  waitForServer,
+  TestDatabase,
+  insertHistoricalReport,
+} from './test-database.mjs';
+import { configurationSavePayload } from '../public/catalog-settings.js';
 import { createTestClient, testAuthEnv } from './test-auth.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -62,24 +69,20 @@ test('config persistence, validation, stable history, migration and localization
   await new Promise((r) => socket.close(r));
   const base = `http://127.0.0.1:${port}`;
   let child, config;
-  const client = createTestClient(base),
-    operator = createTestClient(base, 'member');
+  const client = createTestClient(base);
   async function start() {
     child = spawn(process.execPath, ['server.mjs'], {
       cwd: new URL('..', import.meta.url),
-      env: { ...process.env, ...testAuthEnv, PORT: String(port), DB_PATH: dbPath },
+      env: { ...process.env, ...testAuthEnv, PORT: String(port), ...postgresTestEnv(dbPath) },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let logs = '';
     child.stderr.on('data', (d) => (logs += d));
-    for (let i = 0; i < 60; i++) {
-      if (child.exitCode !== null) throw new Error(logs);
-      try {
-        if ((await client(base + '/api/config')).ok) return;
-      } catch {}
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error(logs);
+    await waitForServer(
+      child,
+      async () => (await client(base + '/api/config')).ok,
+      () => logs,
+    );
   }
   async function stop() {
     if (child && child.exitCode === null) {
@@ -122,13 +125,13 @@ test('config persistence, validation, stable history, migration and localization
           staffing: {},
         });
         next.jobs.push('LEAD');
-        next.stations.push('TEST');
         next.rows.push({
           id: 'new-row',
           plant: 'BP9',
           line: 'CUSTOM-01',
           job: 'LEAD',
-          station: 'TEST',
+          // Stations are API GROUP_NAME values: reuse a reported one.
+          station: config.stations[0],
           active: true,
         });
         next.schedules.day.push(
@@ -158,19 +161,13 @@ test('config persistence, validation, stable history, migration and localization
         slots = config.schedules.day
           .filter((s) => s.kind === 'production')
           .map((s) => ({ ...s, target: 10, actual: 9, issue: '' }));
-      const response = await put(`/api/records/${row.id}`, {
-        date: '2026-11-04',
-        shift: 'day',
-        version: 0,
-        configVersion: config.version,
-        dayTeam: 'ทดสอบ',
-        nightTeam: '',
-        owner: 'Owner',
-        dailyTarget: 100,
-        slots,
-      });
-      assert.equal(response.status, 200);
-      assert.equal((await response.json()).slots.length, 6);
+      const db = new TestDatabase(dbPath);
+      try {
+        insertHistoricalReport(db, { row, date: '2026-11-04', dailyTarget: 100, slots });
+      } finally {
+        db.close();
+      }
+      assert.equal((await records('2026-11-04'))[0].slots.length, 6);
     });
     await t.test('rejects stale configuration updates', async () => {
       const response = await put('/api/config', { ...config, version: 1 });
@@ -247,66 +244,17 @@ test('config persistence, validation, stable history, migration and localization
       assert.equal(old.slots[0].actual, 80);
       assert.equal(old.rowSnapshot.line, 'CD303');
     });
-    await t.test(
-      'updating after a schedule change preserves omitted historical intervals',
-      async () => {
-        const old = (await records())[0],
-          slots = config.schedules.day
-            .filter((s) => s.kind === 'production')
-            .map((s) => ({ ...s, target: 20, actual: 10, issue: '' }));
-        const response = await operator(base + '/api/records/3', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            ...old,
-            date: '2026-11-03',
-            shift: 'day',
-            configVersion: config.version,
-            entryMode: false,
-            dayTeam: 'forged',
-            nightTeam: 'forged',
-            owner: 'forged',
-            dailyTarget: 999,
-            slots,
-          }),
-        });
-        assert.equal(response.status, 200);
-        const saved = await response.json();
-        assert.equal(saved.slots.find((s) => s.id === 'day-p1').actual, 80);
-        assert.equal(saved.slots.find((s) => s.id === 'day-p1').target, 100);
-        assert.equal(saved.slots.find((s) => s.id === config.schedules.day[0].id).target, null);
-        assert.equal(saved.dayTeam, old.dayTeam);
-        assert.equal(saved.nightTeam, old.nightTeam);
-        assert.equal(saved.owner, old.owner);
-        assert.equal(saved.dailyTarget, old.dailyTarget);
-        assert.deepEqual(saved.defaultsSnapshot.personnel, { day: [], night: [], owners: [] });
-        assert.equal(saved.rowSnapshot.line, 'CD303');
-      },
-    );
-    await t.test('deactivation retains history and blocks new records', async () => {
+    await t.test('deactivation retains history', async () => {
       const draft = structuredClone(config);
       draft.rows[0].active = false;
       const response = await put('/api/config', draft);
       assert.equal(response.status, 200);
       config = await response.json();
       assert.ok((await records()).length);
-      const old = (await records())[0];
-      assert.equal(
-        (
-          await put('/api/records/3', {
-            ...old,
-            date: '2026-11-05',
-            shift: 'day',
-            version: 0,
-            configVersion: config.version,
-          })
-        ).status,
-        400,
-      );
     });
     await t.test('localizes validation and CSV headers in all languages', async () => {
       for (const lang of ['zh', 'en', 'th']) {
-        const response = await put('/api/records/4', { date: 'bad', shift: 'day' }, lang);
+        const response = await client(base + '/api/records?date=bad&shift=day&lang=' + lang);
         assert.equal((await response.json()).error, messages[lang].errDate);
         const csv = await (
           await client(`${base}/api/export?date=2026-11-03&shift=day&lang=${lang}`)
@@ -401,64 +349,85 @@ test('config persistence, validation, stable history, migration and localization
           plant: 'BP9',
           line: 'CUSTOM-01',
           job: 'LEAD',
-          station: 'HI',
+          station: config.stations[1],
           active: true,
         });
         draft.monitoring.outputSources['CUSTOM-01'] = 'new-monitor-source';
         const response = await put('/api/config', draft);
         assert.equal(response.status, 200);
         config = await response.json();
-        const row = config.rows.find((r) => r.line === 'CUSTOM-01' && r.station === 'HI');
+        const row = config.rows.find(
+          (r) => r.line === 'CUSTOM-01' && r.station === config.stations[1],
+        );
         assert.equal(config.monitoring.outputSources['CUSTOM-01'], row.id);
       },
     );
     await t.test(
-      'deleted configuration stays deleted and preserves editable historical reports',
+      'deleted configuration stays deleted and preserves historical reports',
       async () => {
         const history = await records('2026-11-04');
         const row = config.rows.find((item) => item.id === history[0].rowId);
         const draft = structuredClone(config);
-        // Omitting a saved mapping means delete, not a temporary disable.
+        // Omitting a saved mapping deletes it; the saved report keeps its own snapshot.
         draft.rows = draft.rows.filter((item) => item.id !== row.id);
         let response = await put('/api/config', draft);
         assert.equal(response.status, 200);
         config = await response.json();
-        assert.equal(config.rows.find((item) => item.id === row.id).deleted, true);
-        assert.equal(config.rows.find((item) => item.id === row.id).active, false);
-        assert.deepEqual(await records('2026-11-04'), history);
-        const stale = structuredClone(config);
-        Object.assign(
-          stale.rows.find((item) => item.id === row.id),
-          { deleted: false, active: true },
-        );
-        response = await put('/api/config', stale);
-        assert.equal(response.status, 200);
-        config = await response.json();
-        assert.equal(config.rows.find((item) => item.id === row.id).deleted, true);
-        assert.equal(config.rows.find((item) => item.id === row.id).active, false);
-        response = await put(`/api/entry/records/${row.id}`, {
-          date: '2026-11-04',
-          shift: 'day',
-          version: history[0].version,
-          configVersion: config.version,
-          stationEntry: true,
-          slots: [{ id: history[0].slots[0].id, issue: 'Retained historical station' }],
-        });
-        assert.equal(response.status, 200);
         assert.equal(
-          (await records('2026-11-04'))[0].slots[0].issue,
-          'Retained historical station',
+          config.rows.some((item) => item.id === row.id),
+          false,
         );
-        assert.equal((await records('2026-11-04'))[0].slots.length, history[0].slots.length);
-        response = await put(`/api/entry/records/${row.id}`, {
-          date: '2026-11-05',
-          shift: 'day',
-          version: 0,
-          configVersion: config.version,
-          stationEntry: true,
-          slots: [{ id: history[0].slots[0].id, actual: 1 }],
-        });
+        assert.deepEqual(await records('2026-11-04'), history);
+        // A stale client cannot bring the removed identity back.
+        const stale = structuredClone(config);
+        stale.rows.push({ ...row, deleted: false, active: true });
+        response = await put('/api/config', stale);
         assert.equal(response.status, 400);
+        assert.equal(
+          (await getConfig()).rows.some((item) => item.id === row.id),
+          false,
+        );
+      },
+    );
+    await t.test(
+      'stored tombstones are dropped on save and the row limit still applies',
+      async () => {
+        const isolated = new TestDatabase(dbPath);
+        try {
+          const stored = JSON.parse(
+            isolated.prepare('SELECT value FROM site_settings WHERE site_id=?').get(1).value,
+          );
+          stored.rows.push(
+            ...Array.from({ length: 4000 }, (_, index) => ({
+              ...stored.rows[0],
+              id: 100000 + index,
+              deleted: true,
+              active: false,
+            })),
+          );
+          isolated
+            .prepare('UPDATE site_settings SET value=? WHERE site_id=?')
+            .run(JSON.stringify(stored), 1);
+        } finally {
+          isolated.close();
+        }
+        config = await getConfig();
+        assert.ok(config.rows.length > 4000);
+        const draft = structuredClone(config);
+        draft.lineTargetOverrides = { ...draft.lineTargetOverrides, 'CUSTOM-01': 0 };
+        const response = await put('/api/config', draft);
+        assert.equal(response.status, 200, await response.clone().text());
+        config = await response.json();
+        assert.equal(config.lineTargetOverrides['CUSTOM-01'], 0);
+        assert.ok(!config.rows.some((row) => row.id >= 100000 || row.deleted));
+        assert.deepEqual((await getConfig()).rows, config.rows);
+        const tooMany = configurationSavePayload(config);
+        tooMany.rows = Array.from({ length: 2001 }, (_, index) => ({
+          ...tooMany.rows[0],
+          id: `new-limit-${index}`,
+        }));
+        assert.equal((await put('/api/config', tooMany)).status, 400);
+        assert.equal((await getConfig()).version, config.version);
       },
     );
     await t.test('settings and custom records survive restart', async () => {
@@ -472,7 +441,7 @@ test('config persistence, validation, stable history, migration and localization
       assert.equal(saved.monitoring.groups.at(-1).id, 'custom-group');
       assert.equal(saved.monitoring.rules.at(-1).threshold, 900);
       assert.equal((await records('2026-11-04'))[0].slots.length, 6);
-      assert.ok(saved.rows.some((row) => row.deleted && row.active === false));
+      assert.ok(!saved.rows.some((row) => row.deleted));
     });
   } finally {
     await stop();

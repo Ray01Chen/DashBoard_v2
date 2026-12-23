@@ -46,7 +46,6 @@ const mustKeep = [
   'package-lock.json',
   'data/template.json',
   'temp.xlsx',
-  'docs/examples/production-import-template.xlsx',
   'docs/images/shared-grid-numbers.png',
   'public/app.js',
 ];

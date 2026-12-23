@@ -6,15 +6,10 @@ import {
   changeStaffAssignment,
   addStaffAssignments,
   staffPickerMarkup,
-  mappingStaff,
   staffCandidates,
-  lineModelsMarkup,
-  setupReadiness,
-  staffSettingsMarkup,
   workforceMessages,
   workforceSettingsMarkup,
   lineStaffingMarkup,
-  targetsSettingsMarkup,
 } from '../public/workforce-settings.js';
 import { removeCatalogItem } from '../public/catalog-settings.js';
 import { helpMarkup } from '../public/help.js';
@@ -112,43 +107,6 @@ test('explicit staff additions reject duplicates, inactive people and unknown re
   assert.deepEqual(draft.lineStaffing['Line <1>'].owners, ['person-a']);
 });
 
-test('batch assignment adds several colleagues in one job independently per role and model', () => {
-  const draft = draftFixture();
-  draft.personnel.push(
-    { id: 'person-c', name: 'Second packer', job: 'Pack', active: true },
-    { id: 'person-d', name: 'Third packer', job: 'Pack', active: true },
-  );
-  draft.models = ['One', 'Two'];
-  draft.productionUnits = draft.models.map((model) => ({
-    line: 'Line <1>',
-    model,
-    dailyTarget: 100,
-    staffing: { day: ['person-a'], night: [], owners: ['person-a'] },
-  }));
-  const before = structuredClone(draft);
-  const unit = { line: 'Line <1>', model: 'One' };
-  assert.equal(
-    addStaffAssignments(draft, unit, 'day', 'Pack', ['person-c', 'person-d', 'person-c']),
-    true,
-  );
-  assert.deepEqual(draft.productionUnits[0].staffing.day, ['person-a', 'person-c', 'person-d']);
-  assert.deepEqual(draft.productionUnits[1], before.productionUnits[1]);
-  assert.deepEqual(draft.productionUnits[0].staffing.owners, ['person-a']);
-  assert.equal(
-    addStaffAssignments(draft, unit, 'night', 'Pack', ['person-c', 'person-d']),
-    true,
-  );
-  for (const role of ['day', 'night']) {
-    assert.deepEqual(
-      mappingStaff(draft, { ...unit, job: 'Pack' })[role].map((person) => person.id),
-      role === 'day' ? ['person-a', 'person-c', 'person-d'] : ['person-c', 'person-d'],
-    );
-    assert.deepEqual(mappingStaff(draft, { ...unit, job: 'Test' })[role], []);
-  }
-  assert.equal(draft.productionUnits[0].dailyTarget, 100);
-  assert.deepEqual(draft.personnel, before.personnel);
-});
-
 test('invalid batch selections are rejected atomically without losing existing assignments', () => {
   const draft = draftFixture(),
     unit = { line: 'Line <1>' };
@@ -176,7 +134,12 @@ test('invalid batch selections are rejected atomically without losing existing a
     addStaffAssignments(draft, unit, 'night', 'Pack', ['person-a', 'person-c']),
     true,
   );
-  assert.deepEqual(draft.lineStaffing['Line <1>'].night, ['person-b', 'person-a', 'person-c']);
+  assert.deepEqual(draft.lineStaffingOverrides['Line <1>'].night, [
+    'person-b',
+    'person-a',
+    'person-c',
+  ]);
+  assert.deepEqual(draft.lineStaffing, before.lineStaffing);
 });
 
 test('checkbox picker retains valid multi-selections, escapes names and never mutates settings', () => {
@@ -185,7 +148,7 @@ test('checkbox picker retains valid multi-selections, escapes names and never mu
   draft.personnel.push({ id: 'person-c', name: 'Second <packer>', job: 'Pack', active: true });
   const before = structuredClone(draft);
   const choices = {
-    [JSON.stringify([JSON.stringify(['Line <1>', 'Default']), 'night'])]: {
+    [JSON.stringify([JSON.stringify(['Line <1>']), 'night'])]: {
       job: 'Pack',
       people: ['person-a', 'person-c', 'missing', 'person-b'],
     },
@@ -225,7 +188,7 @@ test('daily-target controls distinguish zero, unknown and invalid fractional inp
       handleWorkforceChange(draft, { dataset: { lineTarget: 'Line <1>' }, value: input }),
       true,
     );
-    assert.equal(draft.lineTargets['Line <1>'], expected);
+    assert.equal(draft.lineTargetOverrides['Line <1>'], expected);
   }
   assert.equal(
     handleWorkforceChange(draft, { dataset: { lineTarget: '99' }, value: '10' }),
@@ -261,7 +224,7 @@ test('job-filtered candidates exclude inactive and assigned people without chang
 test('assignment jobs follow the entire master list, including newly added jobs without people', () => {
   const draft = draftFixture();
   draft.jobs.push('New owner');
-  const choiceKey = JSON.stringify([JSON.stringify(['Line <1>', 'Default']), 'day']);
+  const choiceKey = JSON.stringify([JSON.stringify(['Line <1>']), 'day']);
   const options = {
     draft,
     esc,
@@ -309,58 +272,6 @@ test('personnel state changes retain inactive assignments for review', () => {
     value: '  Updated  ',
   });
   assert.equal(draft.personnel[0].name, 'Updated');
-});
-
-test('settings escape names and render one target per line without exposing unselected inactive people', () => {
-  const draft = draftFixture();
-  const people = workforceSettingsMarkup({ draft, esc, icon, language: 'en' });
-  assert.ok(people.includes('Alex &lt;Lead&gt;'));
-  assert.ok(!people.includes('Alex <Lead>'));
-  const staffing = staffSettingsMarkup({
-    draft,
-    esc,
-    icon,
-    language: 'en',
-    selectedLines: draft.lines,
-  });
-  assert.ok(staffing.includes('Line &lt;1&gt;'));
-  assert.ok(
-    !staffing.includes('data-row-field="line"'),
-    'line comes from the master-list selection',
-  );
-  const targets = targetsSettingsMarkup({ draft, esc, icon, language: 'en' });
-  assert.equal((targets.match(/data-line-target=/g) || []).length, 1);
-  assert.ok(targets.includes('value="0"'));
-  assert.ok(!targets.includes('Old station'));
-  assert.equal(
-    (
-      lineStaffingMarkup({ draft, esc, icon, language: 'en' }).match(
-        /data-person-id="person-b"/g,
-      ) || []
-    ).length,
-    1,
-    'inactive person is visible only in the team that already selected them',
-  );
-});
-
-test('line target filters preserve hidden edits without depending on mappings', () => {
-  const draft = draftFixture();
-  draft.lines.push('Line <2>');
-  draft.rows = [];
-  draft.lineTargets = { 'Line <1>': 0, 'Line <2>': 200 };
-  const before = structuredClone(draft);
-  const markup = (selectedLine) =>
-    targetsSettingsMarkup({ draft, esc, language: 'en', selectedLine });
-  assert.equal((markup().match(/data-line-target=/g) || []).length, 1);
-  assert.ok(markup('Line <2>').includes('data-line-target="Line &lt;2&gt;"'));
-  assert.deepEqual(draft, before);
-  handleWorkforceChange(draft, { dataset: { lineTarget: 'Line <2>' }, value: '456' });
-  assert.equal(draft.lineTargets['Line <2>'], 456);
-  assert.equal(draft.lineTargets['Line <1>'], 0);
-  assert.equal(draft.rows.length, 0);
-  assert.ok(markup('Line <2>').includes('value="456"'));
-  assert.equal((markup('').match(/data-line-target=/g) || []).length, 2);
-  assert.equal((markup('Removed').match(/data-line-target=/g) || []).length, 1);
 });
 
 test('people can be filtered by job and assignments are a separate page', () => {
@@ -442,82 +353,13 @@ test('workforce copy covers matching keys and placeholders in all three language
   }
 });
 
-test('dropdown model pairing and role forms preserve existing targets, owners and hidden units', () => {
-  const draft = draftFixture();
-  draft.models = ['One', 'Two'];
-  draft.productionUnits = draft.models.map((model, index) => ({
-    line: 'Line <1>',
-    model,
-    dailyTarget: 100 + index,
-    staffing: { day: ['person-a'], night: ['person-b'], owners: ['person-a'] },
-  }));
-  const before = structuredClone(draft);
-  const html = lineModelsMarkup({ draft, esc, icon, language: 'en' });
-  assert.ok(html.includes('data-unit-add-line'));
-  assert.ok(html.includes('data-unit-add-model'));
-  assert.equal((html.match(/data-configured-unit=/g) || []).length, 2);
-  assert.equal((html.match(/data-action="unit-owner"/g) || []).length, 2);
-  assert.ok(!html.includes('type="checkbox"'));
-  const markup = lineStaffingMarkup({ draft, esc, icon, language: 'en', selectedModel: 'Two' });
-  assert.equal((markup.match(/data-staffing-unit=/g) || []).length, 1);
-  assert.equal((markup.match(/data-staff-job>/g) || []).length, 3);
-  assert.equal((markup.match(/class="staff-person-picker"/g) || []).length, 3);
-  assert.ok(markup.includes('Former colleague'));
-  assert.ok(markup.includes('Alex &lt;Lead&gt;'));
-  assert.ok(!markup.includes('data-staff-person-select'));
-  assert.deepEqual(draft, before);
-  assert.equal(
-    changeStaffAssignment(
-      draft,
-      { line: 'Line <1>', model: 'Two' },
-      'owners',
-      'person-a',
-      false,
-    ),
-    true,
-  );
-  assert.deepEqual(draft.productionUnits[0], before.productionUnits[0]);
-  assert.equal(draft.productionUnits[1].dailyTarget, 101);
-  assert.deepEqual(draft.productionUnits[1].staffing.owners, []);
-  draft.lines.push('Unused catalog line');
-  assert.equal(
-    setupReadiness(draft).structure,
-    true,
-    'A catalog line need not be configured until it is used',
-  );
-});
-
-test('role-specific help omits manager setup from members and supports all three languages', () => {
-  const dayModeLabels = {
-    en: 'Whole-day spreadsheet',
-    zh: '整日雙班試算表',
-    th: 'ตารางทั้งสองกะตลอดวัน',
-  };
+test('role-specific help omits management and setup from ordinary users in all languages', () => {
   for (const language of ['en', 'zh', 'th']) {
-    const manager = helpMarkup({ role: 'admin', language });
-    const member = helpMarkup({ role: 'operator', language });
-    assert.equal((manager.match(/class="panel help-topic"/g) || []).length, 9);
-    assert.equal((member.match(/class="panel help-topic"/g) || []).length, 6);
-    assert.equal(helpMarkup({ role: 'manager', language }), manager);
-    assert.equal(helpMarkup({ role: 'member', language }), member);
-    assert.ok(manager.length > member.length);
-    assert.ok(!member.includes('1–7 · Configure'));
-    assert.ok(!member.includes('第 1～7 步：'));
-    assert.ok(!member.includes('ขั้นตอนที่ 1–7 ·'));
-    assert.ok(member.includes('Excel'));
-    assert.ok(member.includes('SQLite'));
-    assert.ok(member.includes(dayModeLabels[language]), 'members can find the whole-day mode');
-    assert.ok(
-      !member.includes('/guide-images/setup-order.png'),
-      'manager setup screenshots stay out of member help',
-    );
-    assert.ok(
-      member.includes('/guide-images/production-entry.png'),
-      'entry screenshots are available to members',
-    );
+    const member = helpMarkup({ language });
+    const manager = helpMarkup({ language, canManage: true, systemRole: 'system_admin' });
+    assert.match(member, /help-quick-start/);
+    assert.doesNotMatch(member, /help-configuration|site-management.png/);
+    assert.match(manager, /help-configuration/);
+    assert.match(manager, /site-management.png/);
   }
-  assert.equal(
-    helpMarkup({ role: 'member', language: 'unknown' }),
-    helpMarkup({ role: 'member', language: 'en' }),
-  );
 });

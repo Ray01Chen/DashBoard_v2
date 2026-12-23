@@ -1,146 +1,71 @@
 # BP9 Production Center guide
 
+Below **Production trend**, **Issue history** has an add form above its history table. Choose the line/station/model/MO, period and multiple issues, then save. Enter each description in its single-line field and use Save immediately to its right. Descriptions also appear in expanded overview lines and numeric production tables. Changes and revocations retain audit history; background refresh keeps drafts and conflicting edits are rejected. Issue filters select matching lines across complete shifts and combine with station, model and MO filters. Output uses the existing MES calculations only; manual output adjustment is removed and retained historical adjustments never affect quantities, targets, charts or exports. Overview issue icons have a clear gap before staff names.
+
+In **Settings → Master data → Issue list**, upload an image and enter its name. There is no built-in icon selector. Upload PNG, JPG or WebP (up to 2 MB), preview it, then save settings. Images have a consistent size across the app; missing images use a neutral placeholder. Overview icons precede staff names and open full event details. Groups, issues and alert colors share one classification area, using OR within a category and AND across categories. White means known non-production; green means producing without alerts. Apart from that filter row, every overview control shares one toolbar: metric modes, date, Today, shift, **Reacquire data**, list order, rotation, display options, export, fullscreen and the refresh countdown. The toolbar scrolls horizontally on narrow screens without wrapping. Display options can independently hide the countdown without stopping refresh, or hide the entire group summary while retaining toolbar controls. Preferences work in normal, fullscreen and rotated views.
+
+The numeric table below the chart follows every chart filter and switches with hourly/cumulative mode. Each station has its own column and stations on the same line share one target column. Only started hours are listed, with distinct missing-data, received-zero and current-hour labels. Dates remain explicit across midnight. Headers and the date/time column stay fixed while the table scrolls. Original production details remain below. Overview trends also connect elapsed missing hours at zero using hollow circles, distinguish received zero with squares, and hide future actuals without altering source records or alert calculations.
+
+Production details show only Back at the top; **Export report** is at the top right of the hourly table, which ends with a total row. Line and model come from the overview and are read-only; work order, stations and issues can still be chosen. Then the output trend chart (hourly / cumulative): a slot with recorded issues turns its point on the line (or station) into a blinking star whose tooltip lists them. The hourly table shows the time slot and numbers only, with N/A where no data arrived. Issue records follow, then alerts and day/night staff at the bottom. Removed: the page date / shift / scope / line group / line selectors, Fetch data again, Clear filters, the per-station summary and the production record table.
+
+> This dashboard uses PostgreSQL and MES synchronization. See [current operations](./MES_POSTGRES.md).
+
 ## Login and site access
 
 Choose an authorized active site after signing in; a valid last choice is reused. Remember me lasts 30 days; normal sessions last up to 8 hours. Current site in the header switches sites after pending reports are resolved and reloads the workspace. Older tabs must reload if another tab changed the site. Revoked access and disabled sites are rejected immediately.
 
 Settings, catalogs, targets, personnel and reports belong to the selected site. System Admins manage sites and global accounts, Site Admins manage the current site and its normal users, and Users need explicit feature grants. New users default to view-only. See the [Phase 1 reference and deployment guide](./MULTI_SITE.md) for the schema, APIs and rollback procedure.
 
-
 Open your deployed Production Center. A manager account manages shared settings; a member account enters production, imports and reviews reports. The in-app User guide follows the logged-in role. Language choices are Chinese / English / Thai in every interface language.
 
 The main page is **Production Overview**. The collapsible left sidebar groups Production, Review & analysis, and Settings & help. Desktop collapse is remembered; hover icons for names. Small screens and fullscreen use a temporary drawer from the header menu. Escape or the backdrop closes it. Language, theme and account stay in the header. Both views use filters → Group Overview → alert filters → line cards → detailed charts. Desktop cards use one horizontal row for identity, signal/status, four metrics, trend, current/next slot and alert summary. Long names have ellipsis with complete text on hover and in details; metrics use shared grid columns and tabular numbers. Full numbers are shown when they fit; only overflowing values use localized compact notation, with exact tooltips and details. All rows keep identical column positions and trend sizes. Intermediate widths switch every card to a two-row metric grid without shrinking fonts or charts. Ordinary mode retains inline expansion; the fullscreen arrow opens the existing detail dialog without growing a row. [Overview screenshot](./images/production-overview.png).
 
-In fullscreen, **Display options** controls Group Overview, alert summary, filters, page title, carousel controls and optional trend/share charts. Changes apply immediately and persist in this browser across re-entry and reload; they never change production data or shared settings. Hidden filters remain applied, and hiding carousel controls does not stop configured rotation. Cards reclaim the released height. Display options and Exit fullscreen always remain available. **Restore display defaults** restores the original sections; ordinary mode is unaffected. Escape closes the menu before exiting fullscreen.
+**Options** controls Group Overview, alert summary, filters, title and optional charts, and holds rotate and fullscreen. Changes persist in this browser. Hidden filters remain applied.
 
 [Shared columns and six-digit values](./images/shared-grid-numbers.png) · [Fullscreen display options](./images/fullscreen-display-options.png)
 
-Ordinary pages contain at most seven units. Fullscreen measures the remaining viewport height after controls, group totals, filters and optional charts: up to seven complete readable rows, fewer on shorter screens, and **no page vertical scrolling**. Visible rows evenly share this remaining space, including pages with one, three or five units. Fonts stay unchanged and trends are capped at 104px; six/seven-unit pages retain the compact horizontal arrangement. Previous/next and page counts preserve line order. Settings → Alerts & refresh sets rotation seconds (new default 12, 0 disables; saved custom intervals are preserved). **Pause pages / Resume pages** controls this browser only. Manual navigation and resume grant a full interval. Dialogs, drawers, expanded ordinary cards, focus inside cards and hidden tabs pause temporarily. Filters recalculate pages; resize/fullscreen transitions retain the current line’s page where possible. Page flips retain dashboard/chart/filter nodes.
+Overview displays all configured line/model cards in saved line order, including lines with problems. Scroll vertically in ordinary mode. Desktop fullscreen uses two compact columns and fits at least ten complete cards at 1366×768 with standard controls; scroll the card region for remaining cards. Smaller screens use one column. Optional charts reduce visible card space without squeezing text or distorting charts. Paging and automatic page rotation have been removed.
 
 Page navigation slides horizontally with a fade over 600ms: next (including wrap) moves left, previous moves right. Each layer retains its own final row layout, preserving readable text while heights change. Reduced-motion preference switches pages directly. Data refresh does not replay the slide.
 [Five adaptive rows](./images/fullscreen-adaptive-5.png) · [Three](./images/fullscreen-adaptive-3.png) · [One](./images/fullscreen-adaptive-1.png)
 
-Standard layouts tested: 1920×1080 = seven rows, 1600×900 = five, 1366×768 = four; charts and wrapped controls may reduce capacity.
-[1920×1080](./images/fullscreen-1920.png) · [1600×900](./images/fullscreen-1600.png) · [1366×768](./images/fullscreen-1366.png)
+Standard controls have been tested at 1366×768 (ten complete cards) and 1920×1080 (sixteen complete cards), with additional cards available by scrolling.
 
-Catalogs and normal option lists use personal list order, retaining source order when uncustomized. Configured station sequence and chronological shift/overnight slots remain business settings. Display order never rewrites CONFIG or changes selected IDs.
+Line order comes from **Settings → Master data → Lines**: drag ⠿ or use A–Z / Z–A, then **Save settings**; the order is shared by the whole site. The overview follows it, with lines that have no output today (from 08:00) last. There is no personal list order any more.
 
-To apply a schedule, expand **Choose lines**, search a line/group, select individual lines or groups, and use **Select all / Clear all** when needed. The count includes choices hidden by search. Selection alone does not change settings. Confirm Apply to update the draft, then Save settings to publish; the nearby status distinguishes unsaved and saved settings. [Line selector](./images/line-selection.png).
+To apply a schedule, expand **Choose lines**, search a line/group, select individual lines or groups, and use **Select all / Clear selection** when needed. The count includes choices hidden by search. Selection alone does not change settings. Confirm Apply to update the draft, then Save settings to publish; the nearby status distinguishes unsaved and saved settings. [Line selector](./images/line-selection.png).
 
-## Manager: eight setup steps
+## Manager: seven setup steps
 
-1. **Master data & shift times:** maintain Lines, Models, Jobs, Stations and the English issue quick-text list. Add each allowed Line/Model pair with dropdowns; one line can use several models. Define production/break intervals for both shifts without overlap.
-2. **Line daily targets:** set one preset per line/model before people or stations are complete. Every station starts with that preset allocated by production minutes across both shifts, excluding breaks.
-3. **People by job:** use the complete job list, including empty jobs. Create, move or activate people. Removing a job deletes its directory people/assignments when saved; historical captured names remain.
-4. **Assign people to lines:** choose Line/Model and a Job in each day/night/owner team. Tick several names and Add selected. The same job can have multiple people. Clear selection only clears pending ticks; X removes an assigned person. Empty-job guidance opens its roster.
-5. **Line configuration:** choose a configured Line/Model with dropdowns. Only this pair’s configurations appear; old models are not suggested or copied. One table contains Job, Station, automatic people, Active and Delete. Its last row adds and enables a new pair. Uncheck Active to pause and keep the row; Delete removes it from the draft and Save settings publishes its removal. It stays deleted after reload. Re-adding the same pair creates a new identity without reviving old counts; historical reports remain. Existing pairs should be edited or enabled in their own row. Select **Output station** here; recheck it if you disable or delete its source. Deleting the last station leaves an empty configuration with the source selector disabled.
-6. **Line groups:** organize physical lines and their models.
-7. **Alerts & refresh:** configure gap/idle rules and refresh interval.
-8. **Language & appearance:** shared defaults; browser preferences are in the header.
+1. **Master data & shift times:** maintain lines, jobs and shift templates. The station list is read-only: every distinct GROUP_NAME reported by the API, sortable and scrollable. Add default output-source and detail-station keywords one at a time; every day at 08:00 lines without an output source get the matching stations, and each line's default detail stations are refreshed. There is no Model list or manual pairing; model information comes from API data.
+2. **People by job:** maintain the roster using the complete job list.
+3. **Assign people to lines:** assign day/night teams and owners by line. A line needs no live model data. Resolve differing legacy profiles explicitly.
+4. **Line configuration:** choose the line, set the daily target and the output source stations, and review the people summary. Below, every station the API reports for the line is listed; no ordering or jobs are set here. Saving sends the draft and uses the saved settings returned by the server. Production details open by clicking a line in the overview.
+5. **Line groups:** organize physical lines.
+6. **Alerts & refresh:** configure alert policies, refresh and MES synchronization.
+7. **Language & appearance:** shared defaults; browser preferences remain in the header.
+
+The former daily-target URL opens Line configuration. Master-list order is shared site configuration and is published when settings are saved; station order inside a line is shared configuration too.
 
 Save settings at top/bottom publishes the draft. Save draft stays in this browser/account. Page access checks actual prerequisites rather than locking every subsequent step. Version conflicts preserve drafts. Load saved settings confirms before discarding local changes.
 
 ![Integrated configuration](./images/line-configuration.png)
 
-## Member: each station has its own counts
-
-![Station production entry](./images/production-entry.png)
-
-**Save now** completes station Actuals with automatic zeros. Whole day / Whole shift finds the latest reported Actual (including zero) for the selected line/model and fills missing stations from the start through that interval. Breaks and later intervals stay unchanged. Single interval, Fill interval and Overview Save complete only the selected interval. With no Actual, a day/shift save cannot infer a cutoff.
-
-Typed and system-filled zeros are both completed reports, can anchor the cutoff, and clear missing-report alerts without confirmation or source labels. Untouched saved quantities are preserved; Target and Issue are not zero-filled. Autosave and cancelling do not complete peers. Closing Fill interval retains its existing edited-field autosave only.
-
-![Explicit Save fills the prefix through the last reported Actual; the later shift stays blank](./images/actual-completion.png)
-
-Paste the spreadsheet rectangle directly: each source row is the next station, column 1 is Target and column 2 is Actual in the same interval. Columns 3/4 are the next interval. A single source column alone alternates Target/Actual down the rows. Overflow is ignored and never wraps.
-
-![Adjacent Target and Actual columns stay in one interval](./images/production-entry-paste.png)
-
-Choose production date, Line and Model. All stations appear automatically; there is no station selector. The fixed left column shows Job/Station and day/night/whole-day totals. Each interval has adjacent **Target / Actual** inputs and a one-line issue button. Individual edits affect only that station. People and owners remain automatically captured and can be viewed in production details.
-
-Interval target = daily preset × interval production minutes ÷ total production minutes across both shifts. Breaks are excluded and rounding preserves the daily total for each station. A preset of 1,000 over 500 minutes gives a 20-minute interval 40. Changing one station’s Target to 50 changes only that station’s report-day total to 1,010, leaving other stations and the 1,000 preset unchanged.
-
-Whole-day spreadsheet shows both shifts; Whole-shift spreadsheet shows the selected shift; Single-interval spreadsheet shows one slot. All modes keep Target/Actual and issue buttons. Day/night and whole-day Target/Actual totals stay with Job/Station in the fixed left column. Blank means not entered/unknown; 0 is explicit zero. Counts must be integers from 0 to 99,999,999.
-
-The **Day shift** and **Night shift** buttons open that complete shift. **Go to current time slot** uses Bangkok time to open the active single interval and focus Actual; when the selected production date has no active interval, the page explains why.
-
-**Restore defaults** opens a confirmation dialog, restores Target from the daily preset allocation, and clears Actual and Issue for every output station in the selected Line/Model across both shifts on that production date. In Fill interval, applying an empty shared field clears that field for every station; **Restore default targets** restores the selected interval from the daily preset allocation, and zero remains an explicit zero.
-
-Click another numeric cell to autosave and confirm Saved. Tab moves across intervals within the same field; Enter moves down stations. In a pasted rectangle, each row is a station and adjacent Target/Actual columns stay in one interval; later column pairs continue to later intervals. A one-column list alternates Target/Actual down the rows. Values beyond the remaining grid capacity are ignored instead of wrapping. Failed saves retain input. Review a station version conflict before Use latest data or Save my changed cells; only changed cells are merged and other stations stay independent.
-
-Click **Add issue** or its preview, or press **F2** in a numeric cell. The editor identifies the station, date, shift and interval. Quick text inserts equipment, material or quality reasons; edit freely and use Enter for new lines, up to 2,000 characters. Done, X, Esc, Ctrl+Enter or a click outside closes and saves. Clear note removes the saved note. Opening without changes never creates a report. Long notes stay one line in the table; reopening shows the full text. F2 returns to the original numeric cell after closing. Save failures retain text and expose recovery controls beside the totals.
-
-Overview defaults to the **Whole day** production scope, showing both shifts in its curves. The separate Interval / Daily switch controls the card numbers. Whole day / Day / Night is available in both Overview and Production details. In fullscreen details, the header follows the active colour theme and groups Line, Model, Owner and the six interval/daily/cumulative metrics; each station labels Day and Night personnel separately. The hourly chart fills the dialog width at a larger height.
-
-Use **Interval / Daily** beside the overview title or in the fullscreen header. The selected mode persists after refresh. Interval shows the active slot’s target, actual and gap. Daily shows the complete two-shift target, reported actual and gap, regardless of the Day/Night filter. A gap is actual minus target; missing values stay — and explicit zero stays 0. During breaks, outside production hours or on historical dates, switch to Daily to see totals.
-
-Per-line Target/Actual curves take the main card space and use the actual plot dimensions. Fullscreen fits up to seven units in the available height and reduces page size when needed; narrow card containers give the curve its own row. Details retain the six interval/daily/cumulative metrics and the hourly table. Output-share and shortfall rules continue using cumulative actuals through started intervals, independently of the card display mode.
-
-The group output trend keeps every time label readable. Dense schedules scroll horizontally inside the chart, including fullscreen, without widening the page. Hover or Tab to an interval for its Target/Actual tooltip. Refresh retains the chart's scroll position.
-
-![Dense whole-day trend](./images/group-trend-dense.png)
-
-![Issue editor](./images/issue-editor.png)
-
 ## Saved station order
 
-Managers drag the grip in the far-left Order column to place a station before or after another station in the same Line/Model. The sequence number follows the grip. Job and Station inputs align, and up/down buttons are in Actions. **Save settings** publishes the order to all entry modes, station details, fullscreen dialogs and Excel templates / CSV exports. Station IDs, people, targets and the selected output source remain intact.
-
-## Fill an interval across all stations
-
-![Interval fill](./images/interval-batch.png)
-
-In Settings → Master data & shift times, choose Default schedule template to edit the initial times, or select another saved template. Enter a name and Save as new template to keep multiple schedules. Adjust production/break times and Save settings. Editing a template alone does not change existing lines.
-
-Tick the desired Lines to apply, Apply to selected lines, confirm and Save settings. Use Schedule scope to inspect the actual line schedule. All models on that line share the result. Rename/Remove manage the template list; deleting a template retains applied line copies and saved reports.
-
-Current/future station fields, interval buttons and Excel use the selected line’s current CONFIG only. Removed slots disappear. Archived production dates retain saved original slots and values; an active overnight shift still uses the current schedule. See the focused template screenshot below.
-
-![Named templates, times and selected target lines](./images/line-schedules.png)
-
-Fill interval uses the selected line’s current CONFIG schedule directly, without matching saved historical intervals. Schedule changes do not block entry: new slots are saved on the selected date, while original slots, values and issues remain in SQLite and can be viewed on their original dates.
-
-Click **Fill interval** at the left of the entry command bar. Select production date, Line, Model and interval. Edit Target, Actual and Issue for each station, or enter a shared value above and use its Apply button. Applying stays in the window for further edits. **Restore default targets** restores this interval from the daily preset allocation. English issue quick text configured in Master data is also available. Applying a blank shared field clears that field; zero writes zero.
-
-**Save now** saves without closing. X, Esc or clicking outside saves before closing; invalid values or conflicts keep the window and drafts open. Changing date/unit/interval saves the original scope before loading the destination. Closing returns entry to that destination. A conflicting batch saves nothing; Refresh preview retains changed fields for review before retrying.
-
-Paste adjacent Target/Actual columns into the batch sheet, or a single column alternating Target then Actual for each station. The main grid also maps each source row to a station and each adjacent Target/Actual column pair to one interval. Invalid values inside the available area are rejected; overflow outside the main grid is ignored. Other intervals and daily presets stay unchanged.
-
-## Stations without output
-
-Managers leave a station **Active** and uncheck **Produces output** to keep it visible without reporting. Save settings publishes the choice. Existing stations produce output by default. Non-output rows have no writable Target/Actual/Issue; expand saved history to read prior data. Batch fill and Excel templates skip these stations, and import rejects changes to them. CSV report export can still include their saved history. Re-enabling output restores entry without deleting earlier records. Output source choices include only enabled output-producing stations.
-
-![No-output station](./images/no-output-station.png)
+Managers drag the grip in the far-left Order column to place a station before or after another station in the same Line/Model. The sequence number follows the grip. Job and Station inputs align, and up/down buttons are in Actions. **Save settings** publishes the order to station details, fullscreen dialogs and CSV exports. Station IDs, people, targets and the selected output source remain intact.
 
 ## Names and page addresses
 
 Display headings omit the Model prefix and split at the first hyphen: `ECD16010094` then `(ORV3-PSU-3KW-AutoLine)`. Further hyphens remain inside the parentheses. Names without a hyphen use one line. Stored identifiers and Excel values remain unchanged.
 
-Every page has its own address: `/overview`, `/details`, `/entry`, `/guide`. Manager setup paths are `/settings/master-data`, `/settings/daily-targets`, `/settings/people`, `/settings/assignments`, `/settings/line-configuration`, `/settings/groups`, `/settings/alerts` and `/settings/appearance`. Direct links, refresh and browser Back/Forward are supported. Settings steps share an unsaved draft; leaving still checks unsaved work. Member accounts cannot access shared settings by URL. Confirm Saved before refreshing.
-
-## Missing configuration
-
-A configured line/model with no enabled stations remains selectable and shows its target-allocation preview. Preview fields do not create reports. Managers can open the exact Line configuration, add/enable its job/station pairs and Save settings. Members see instructions to contact a manager. Do not delete catalogs or recreate people to make entry appear.
-
-## Excel import
-
-Expand **Excel import & templates**, download the production-date/shift template and retain identifiers. Enter Target, Actual and Issue on each station’s own rows; different counts at different stations are valid. Blank cells preserve saved values; 0 writes zero. The Excel menu offers whole-day, day-shift and night-shift templates and imports. A whole-day file contains both shifts.
-
-Columns are **Date, Shift, Line, Model, Job, Station, Time slot, Target, Actual, Issue, Row ID**. Yellow cells identify the input area. The header and identity columns stay frozen, with filters covering every column. Rows follow line/model and configured station order; each station's day rows precede its night rows, retaining overnight schedule order. Preview uses the same grouping and labels each station's job and shift separately. Older column orders remain supported by header name.
-
-[Download the DEMO whole-day template](./examples/production-import-template.xlsx) to inspect the layout. Download a fresh template from the app for your actual date and station identities.
-
-CSV uses Row ID + Time slot, or an unambiguous Line + Model + Job/Station + Time slot. Line/model alone is rejected if it matches several stations. Preview all affected station rows before importing. Any stale station/configuration version rejects the entire batch. Historical station/model/interval identifiers remain supported.
-
-![Excel preview](./images/excel-preview.png)
-
 ## Output source and monitoring
 
 Each enabled line/model uses its selected **Output station** for dashboard target, output, gap, trends and alerts. Group totals add units, not every station traversed by the same products. Changing that source updates the active unit’s view immediately. Retired line/model combinations retain their captured historical source; saved station values remain intact.
 
-Normal line clicks open details; full-screen clicks open a station-detail dialog. Closing retains the board group/page. Trend and share charts can be toggled independently. Both views use compact cards. Fullscreen reduces page size when needed instead of scrolling. Hover long models or open details for complete text; all alert reasons remain available. Phone daily-target cards retain field labels.
+Normal line clicks open details; full-screen clicks open a station-detail dialog. Closing retains the board group/page. Trend and share charts can be toggled independently. Both views use compact cards. Fullscreen fits compact cards to the available area; scroll the card region to reach remaining lines. Hover long models or open details for complete text; all alert reasons remain available. Phone daily-target cards retain field labels.
 
-![Readable paginated fullscreen board](./images/seven-line-board.png)
+Overview displays all configured line/model cards in saved line order, including lines with problems. Scroll vertically in ordinary mode. Desktop fullscreen uses two compact columns and fits at least ten complete cards at 1366×768 with standard controls; scroll the card region for remaining cards. Smaller screens use one column. Optional charts reduce visible card space without squeezing text or distorting charts. Paging and automatic page rotation have been removed.
 
 This pilot requires manual reporting; automatic data integration is planned for a future version. See the [manager walkthrough](./MANAGER_GUIDE.md), [member walkthrough](./MEMBER_GUIDE.md) and [validation record](./VALIDATION.md).
 
@@ -160,9 +85,9 @@ Only NULL or blank Actual is unreported; every saved **0** is a valid report. Br
 
 The completion forecast starts at the **last contiguous completed report**, divides remaining target by productive time from that cutoff to the deadline, and excludes breaks. Unreported production is unknown to the forecast; it is never treated as confirmed zero or estimated from recent average output. The reason includes the data cutoff, deadline and planned pace figures. Missing required data shows **NO DATA**; overdue reports mark **STALE**.
 
-The overall light prioritizes **red over yellow**. Green requires every enabled check to be evaluable and normal; no data or all disabled is gray. Yellow pulses slowly, red quickly, green stays steady. Multiple reasons rotate every **5 seconds**, red first; the light does not change with the reason. Legacy blue/purple rules contribute yellow; optional frame flashing is separate. Open line details to read full reasons and all evaluations. Language changes translate reasons immediately.
+The overall light prioritizes **red over yellow**. Green requires every enabled check to be evaluable and normal; no data or all disabled is gray. Only the card border flashes when enabled. Alert reasons are in the expand panel. Reduced-motion mode keeps a static border. Legacy blue/purple rules contribute yellow; optional frame flashing is separate. Open line details to read full reasons and all evaluations. Language changes translate reasons immediately.
 
-**Producing / Break / Upcoming / Completed** describe the schedule independently of the signal. Break shows its time range, pauses idle counting, and preserves earlier production risks.
+Overview cards omit the lamp, production-state text and current interval. Idle time compares two persisted successful GROUPRECORD polls. The first sample only establishes a baseline; the second enables comparison. Unchanged quantities retain that baseline; an increase in an existing period or a new recent period resets idle time to the successful observation time and clears the idle warning. First-time backfill of an ended period does not count as live production. Continuing inactivity follows the saved thresholds, colors and border-blink settings. LASTDATE and shift start never backdate the comparison. Failed or expired samples do not confirm inactivity; breaks pause productive-time counting. Other enabled alerts remain independent. Achievement is labelled Interval, Daily or Cumulative without a help popup. Cards place identity, figures and trend above a full-width personnel footer. Personnel use Name(Job), separated by 、 without shift labels. The roster stays on one line on desktop, fullscreen and mobile; scroll the personnel region horizontally to read long lists.
 
 The existing schedule editor now has a daily timeline: theme colour = production, gray = break. Expand the labelled model's target preview to see its preset allocation. Edit the existing time/type controls; invalid clock times, overlaps (including midnight) and individual slots over 12 hours are flagged. Named templates still require selecting lines, applying and saving.
 
@@ -175,24 +100,30 @@ Thai, Chinese and English operation instructions are maintained together in the 
 
 ## Automatic Planned UPH
 
-**Settings → Daily targets** shows read-only Planned UPH and productive hours for the full day and each shift. Planned UPH = target / productive hours, excluding breaks and unscheduled gaps. Day/Night use their allocated targets, so the full daily target is not counted twice. Target edits update the preview immediately; editing the line schedule recalculates it too. Save settings publishes the changes.
+**Settings → Line configuration** shows read-only targets, Planned UPH and productive hours for the whole day and each shift. Planned UPH = target / productive hours, excluding breaks and unscheduled gaps. Day/Night use their allocated targets, so the full daily target is not counted twice. Target edits update the preview immediately; editing the line schedule recalculates it too. Save settings publishes the changes.
 
 For a target of 400 across 3 day hours and 1 night hour, daily UPH is 100. Shift targets are 300/100 and each shift’s UPH is 100. Deadline is automatically the last production interval end in the evaluated plan; breaks are excluded and overnight production keeps its production date.
 
 The risk expresses how much faster than the original planned pace is required; Planned UPH is not a physical machine capacity. Overall signals keep the existing whole-day scope. Missing targets or productive time show NO DATA. Historical forecasts use saved plans; if the original plan cannot be reconstructed, they also show NO DATA.
 
-![Daily targets and automatic planned pace](./images/daily-targets.png)
+![Line configuration and target preview](./images/line-configuration.png)
 
-## Overview controls and multi-station editing
+## Overview controls
 
-Row one contains date, Today, Whole day / Day / Night and Interval / Daily. Row two has line/group filters on the left and List order, Display options, Export report and Fullscreen on the right. Personal orders are stored per account/site; configured station sequence remains unchanged. The header Site selector shows the site name once, falling back to its code only when the name is missing.
+All non-line overview controls sit in the Group overview panel: one row with the title and unboxed totals beside it, then date, Today, shift, Interval / Daily / Cumulative (and quantity / amount) and group tabs, with refresh countdown, **Options** and **Export report** at the right end (they stay bottom-right when the row wraps). **Options** holds rotate, fullscreen, issue / alert filters and the display toggles. The overview no longer has Fetch data again or Clear filters; manual collection is only on **Settings → MES synchronization records**. Each line card shows target, actual, gap and rate in equal columns without boxes: label top-left, number below, left-aligned.
 
-Hover or swipe a read-only card right to reveal **Edit** on its left; keyboard focus also reveals it. A separate table opens underneath: select a time slot at its top left and edit each configured output station's Target, Actual and Issue. Date, line/model, shift scope and site come from the report. There are no quick-text or apply-to-all controls. **Save** sends changed fields and missing-station automatic zeros in one atomic, version-checked batch, closes and refreshes the card. **Cancel** writes nothing. Every saved zero is valid reporting. **Restore defaults** at the bottom left opens a confirmation dialog. **Confirm restore** immediately calls a dedicated reset API: the server derives default Targets and clears every Actual to NULL while preserving saved Issue. Historical dates use captured schedules and defaults. No additional Save is needed. The editor, card and statistics update immediately and old unsaved drafts are replaced. Cancelling the confirmation writes nothing; failures roll back the entire reset and preserve input. Blanks persist after reload, and a later ordinary Save still performs normal zero completion.
-
-![Confirmed reset keeps Issue, restores Targets and clears Actuals](./images/overview-restore-defaults.png)
-
-Slot changes ask before discarding unsaved values. Failures preserve input; a version conflict rejects the whole batch. Cancel and reopen to review the latest data. Fullscreen retains drafts, pauses rotation and keeps the table's scrolling local.
-
-The right arrow opens **alerts and reported issues only**, including their existing reasons, times and station information. No current alerts is shown when applicable. Alert viewing and editing are mutually exclusive.
+The right arrow opens **alerts and reported issues only**, including their existing reasons, times and station information. No current alerts is shown when applicable. Measurements are read-only. Users with the issue-edit grant can manage issue records in production details.
 
 The sidebar has five categories: Production, Review & analysis, Settings, Management and Help. Hover, focus or click to open a right-side floating menu; Escape closes it. Only authorized links appear. Menus keep their original routes and do not move other items.
+
+The refresh countdown sits bottom-right in the Group overview panel and reloads from the database when it ends. Hide it in Options without stopping refresh. Collection interval and manual fetches live on MES synchronization records.
+
+In **Settings → Line configuration**, stations are the GROUP_NAME values GROUPRECORD reports for the line; choose one or more output stations and click **Save settings**. Output stations add up to the line total. **Production details → Station production detail** shows business counts by station, model, MO and time, with sorting and pagination. Extra stations do not add to overview output or affect its targets and alerts. Execution, errors and technical records remain in **MES synchronization records**.
+
+New models returned by GROUPRECORD for a configured line are discovered automatically. The overview displays models observed at the output source; models found only at additional stations stay in production details. Model output stays separate; each model receives the complete manual daily line target.
+
+To update one line, select the production date and shift, expand its overview card and click **Fetch this line again**. Only that line's checked stations are requested. Overnight shifts fetch the applicable source calendar dates, without requesting future dates. All models share one refresh; their buttons show **Updating…** until saved data is reread. Counts, curves and alerts update while order and expansion stay unchanged. Other lines retain their normal background schedule. The action works in normal, fullscreen and rotated views. Members do not see it; lines without eligible checked stations have a disabled button. Requests, results and errors remain in **MES synchronization records**.
+
+Under **Settings → Master data → Schedule templates and line times**, choose a line or template. Each break has an **Include in target** checkbox. Unchecked breaks have target 0; checked breaks contribute their minutes to allocation without changing the daily goal. Click **Save settings**. Template edits still require the existing apply-to-lines action. Clock-hour reports combine the eligible minutes within each hour. The switch does not turn a break into production, add productive hours or enable idle alerts during breaks. Real output received during breaks remains visible. Legacy breaks default to unchecked; completed production days keep their captured schedule and choices.
+
+Use **Rotate screen 90° / Restore orientation** in the overview **Options** in normal or fullscreen mode. The same overview and toolbar rotate clockwise, with available width and height exchanged for a physically upright monitor. This is not a separate card layout. Dates, shifts, filters, line order, values, targets, personnel and alerts stay unchanged; scroll to reach all lines and long personnel lists. Rotation does not trigger API collection or change refresh intervals. Display preferences are stored per account and site in this browser and survive reload and login, without changing other accounts. **Display options → Restore display defaults** restores the original orientation and default sections. Old portrait-layout preferences do not enable rotation. This rotates the web overview, not Windows display settings; if Windows is already set to Portrait, keep the web overview in its original orientation. Section visibility works in normal, fullscreen and rotated overview.

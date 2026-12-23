@@ -1,65 +1,87 @@
 import { createNavigationFlyouts } from './navigation-flyouts.js';
-import { createPersonalOrderUI } from './personal-order-ui.js';
-import { createOverviewEditor, mergeOverviewReset } from './overview-inline.js';
 import { createSiteManagementUI } from './site-management.js';
 import { boardDisplayPreferences } from './board-display.js';
-import { cancelMonitorPageMotion } from './monitor-carousel.js';
-import { MonitorPaging, pageSize, fitMonitorPage } from './monitor-paging.js';
-import { listOrder, byProduction } from './list-order.js';
+import { listOrder, byProduction, sortByName } from './list-order.js';
 import { linePickerMarkup, linePickerGroups, updateLinePicker } from './line-picker.js';
-import { handleMonitorAction, renderedMonitorLines, expandedMonitorKey } from './monitor-ui.js';
+import { handleMonitorAction, expandedMonitorKey } from './monitor-ui.js';
 import { schedulePreview } from './schedule-preview.js';
 import { alertConfig, validAlertConfig } from './alerts.js';
 import {
   scheduleFor,
   scheduleCatalog,
-  schedulesForLine,
   scheduleTemplate,
   editScheduleTemplate,
   applyScheduleTemplate,
+  clockHourShift,
 } from './production-schedules.js';
-import { createEntryController } from './entry.js';
+import { createMesSyncPage } from './mes-sync-page.js';
+import { createMesDetail } from './mes-detail.js';
+import { collectionGroups } from './mes-config.js';
 import { pagePath, resolvePage } from './pages.js';
-import { issuePresets, issueSettingsMarkup, validateIssuePresets } from './issue-presets.js';
+import {
+  issuePresets,
+  issueSettingsMarkup,
+  validateIssuePresets,
+  prepareIssueImage,
+  issueIconMarkup,
+} from './issue-presets.js';
 import {
   productionUnits,
   orderedStationRows,
-  unitFor,
   modelOf,
   productionKey,
+  productionSelection,
+  matchesProductionSelection,
   productionLabel,
   productionIdentityMarkup,
-  setProductionUnit,
   stationHasOutput,
-  personnelNames,
+  productionPersonnel,
+  personnelMarkup,
+  lineStaffingProfiles,
 } from './production-models.js';
-import { catalogImpact, renameCatalogItem, removeCatalogItem } from './catalog-settings.js';
+import {
+  catalogImpact,
+  renameCatalogItem,
+  removeCatalogItem,
+  moveCatalogItem,
+  configurationSavePayload,
+  mergeConfigurationChanges,
+} from './catalog-settings.js';
 import {
   workforceSettingsMarkup,
   lineStaffingMarkup,
-  staffSettingsMarkup,
   handleWorkforceChange,
   handleWorkforceAction,
-  lineModelsMarkup,
   changeStaffAssignment,
   addStaffAssignments,
   staffPickerMarkup,
-  targetsSettingsMarkup,
   createSettingsId,
-  addBatchMappings,
-  mappingSelection,
-  removeMapping,
-  reorderMapping,
   updateMapping,
   setupSteps,
   setupTitleKeys,
   setupReadiness,
   setupAccess,
 } from './workforce-settings.js';
+import {
+  lineConfigurationMarkup,
+  initializeSearchSelects,
+  searchSelectMarkup,
+  lineTargetPreview,
+  lineConfigurationMessages,
+  setLineOutputStations,
+} from './line-configuration.js';
 import { helpMarkup } from './help.js';
-import { showLineDetail } from './line-detail.js';
-import { linesForGroup, currentScheduleInterval, monitoringPeriodState } from './monitor.js';
+import { showLineDetail, refreshLineDetailAnalysis } from './line-detail.js';
+import { linesForGroup, currentScheduleInterval, monitorRecomputeDue } from './monitor.js';
 import { translate, localeTags, locales } from './i18n.js';
+import { installBulkChoices } from './choice-bulk.js';
+import {
+  stationListMarkup,
+  sourceKeywordsMarkup,
+  addSourceKeyword,
+  removeSourceKeyword,
+  sourceKeywordError,
+} from './source-keywords.js';
 import { renderMonitoring, groupSettings, alertSettings } from './dashboard.js';
 
 const $ = (s) => document.querySelector(s),
@@ -134,18 +156,28 @@ function today() {
 }
 const state = {
   user: null,
-  config: null,
+  baseConfig: null,
+  reportConfig: null,
+  get config() {
+    return ['overview', 'details'].includes(this.view)
+      ? this.reportConfig || this.baseConfig
+      : this.baseConfig;
+  },
+  set config(value) {
+    this.baseConfig = value;
+    this.reportConfig = null;
+  },
   records: new Map(),
-  rowVersions: {},
   activity: {},
   serverOffset: 0,
   defaults: {},
   dailyReport: null,
-  detailGroupId: '',
   scheduleLine: '',
   scheduleTemplateId: 'default',
   scheduleApplyLines: [],
   groupId: '',
+  issueFilters: [],
+  colorFilters: [],
   chartLine: '',
   date: today(),
   shift: 'day',
@@ -166,91 +198,81 @@ const state = {
   draft: null,
   settingsTab: 'structure',
   mappingLine: null,
-  mappingModel: '',
-  unitFilterLine: '',
-  unitAdd: { line: '', model: '' },
   staffingLine: null,
-  staffingModel: '',
+  targetSourceLine: null,
   staffChoices: {},
-  targetLine: null,
   personJob: null,
   mappingBatch: [{ job: '', station: '' }],
   connection: 'syncing',
   lastTime: null,
 };
-const monitorPaging = new MonitorPaging();
 const navigationFlyouts = createNavigationFlyouts();
-const personalOrder = createPersonalOrderUI({
-  api,
-  t: (key) => t(key),
-  esc,
-  onChange: () => {
-    populateLineFilters();
-    render();
-  },
-});
-const overviewEditor = createOverviewEditor({
-  api,
-  getContext: monitorContext,
-  canEdit: () => canUse('production.write'),
-  refresh: () => loadRecords(true),
-  redraw: () => renderChart(),
-  toast,
-  confirm: (text) => confirmText(t('inlineEdit'), text, t('discard'), t('cancel')),
-  confirmReset: () =>
-    confirmText(
-      t('inlineRestore'),
-      t('inlineRestoreDescription'),
-      t('inlineRestoreConfirm'),
-      t('inlineCancel'),
-    ),
-  onReset: (result, { date, shift }) => {
-    if (state.date !== date) return;
-    // Supersede polling started before the reset. Its old response must not
-    // repaint cleared actuals while the fresh read is in flight.
-    state.sequence++;
-    state.refreshing = false;
-    const scope = reportScope();
-    for (const saved of result.records) {
-      if (scope === shift || scope === 'all') {
-        state.records.set(
-          saved.rowId,
-          scope === 'all'
-            ? mergeOverviewReset(
-                state.records.get(saved.rowId) || state.defaults[saved.rowId],
-                saved,
-                shift,
-              )
-            : saved,
-        );
-        state.rowVersions[saved.rowId] = state.records.get(saved.rowId).version;
-        if (saved.activity) state.activity[saved.rowId] = saved.activity;
-      }
-      if (state.dailyReport) {
-        const index = state.dailyReport.records.findIndex(
-          (record) => record.rowId === saved.rowId,
-        );
-        const previous =
-          state.dailyReport.records[index] || state.dailyReport.defaults[saved.rowId];
-        const combined = mergeOverviewReset(previous, saved, shift);
-        if (index < 0) state.dailyReport.records.push(combined);
-        else state.dailyReport.records[index] = combined;
-      }
-    }
-    render();
-  },
-});
-let savedBoardDisplay;
-try {
-  savedBoardDisplay = JSON.parse(stored('bp-board-display'));
-} catch {}
-let boardDisplay = boardDisplayPreferences(savedBoardDisplay, {
-  trend: stored('bp-board-trend') === 'true',
-  share: stored('bp-board-share') === 'true',
-});
-const canManage = () => state.user?.role === 'admin';
+const searchSelects = initializeSearchSelects($('#settings-body'));
+const boardDefaultsKey = 'bp-board-defaults';
+function migrateBoardDisplayDefaults() {
+  const existing = stored(boardDefaultsKey);
+  if (existing) {
+    try {
+      return boardDisplayPreferences(JSON.parse(existing));
+    } catch {}
+  }
+  let previous;
+  try {
+    previous = JSON.parse(stored('bp-board-display'));
+  } catch {}
+  const defaults = boardDisplayPreferences({
+    trend: stored('bp-board-trend') === 'true',
+    share: stored('bp-board-share') === 'true',
+    ...previous,
+  });
+  const serialized = JSON.stringify(defaults);
+  stored(boardDefaultsKey, serialized);
+  if (stored(boardDefaultsKey) === serialized) {
+    for (const key of ['bp-board-display', 'bp-board-trend', 'bp-board-share'])
+      stored(key, null);
+  }
+  return defaults;
+}
+const initialBoardDisplay = migrateBoardDisplayDefaults();
+let boardDisplay = initialBoardDisplay;
+function boardDisplayKey() {
+  return `bp-board-display:${state.user.id}:${state.user.site.id}`;
+}
+function loadBoardDisplay() {
+  let saved;
+  if (state.user?.site) {
+    try {
+      saved = JSON.parse(stored(boardDisplayKey()));
+    } catch {}
+  }
+  boardDisplay = boardDisplayPreferences({ ...initialBoardDisplay, ...saved });
+}
 const canUse = (permission) =>
-  !!state.user?.site && (canManage() || !!state.user.permissions?.includes(permission));
+  !!state.user?.site && !!state.user.permissions?.includes(permission);
+const canManage = () => canUse('settings.manage');
+let overviewMeasure = 'quantity';
+let overviewRates = null;
+let overviewRateError = null;
+let rateRevision = 0;
+let pricingPageRevision = 0;
+/** Special settings sub-pages: each needs its own permission, and the page needs at least one. */
+const specialSettingsPages = [
+  { key: 'amounts', permission: 'pricing.manage', label: 'pricing' },
+];
+const specialPages = () => specialSettingsPages.filter((page) => canUse(page.permission));
+function renderSpecialTabs() {
+  const pages = specialPages();
+  $('#special-settings-tabs').innerHTML = pages
+    .map(
+      (page, index) =>
+        `<a href="${pagePath('pricing')}" role="tab" class="${index ? '' : 'selected'}" aria-selected="${!index}" data-i18n="${page.label}">${esc(t(page.label))}</a>`,
+    )
+    .join('');
+  for (const section of $$('[data-special-page]'))
+    section.hidden = !pages.some((page) => page.key === section.dataset.specialPage);
+}
+const canManageUsers = () =>
+  state.user?.systemRole === 'system_admin' || canUse('users.manage');
 const isAdministration = (view) => ['sites', 'users'].includes(view);
 let administration,
   workspaceIdentity,
@@ -276,23 +298,173 @@ const minutes = (s) => {
 };
 const duration = (s) => (minutes(s.end) - minutes(s.start) + 1440) % 1440;
 const overnight = (s) => s.end < s.start;
-let entryController,
-  settingsSaving = false,
+let settingsSaving = false,
+  issueUploads = 0,
+  settingsFailure = '',
   toastTimer,
   confirmResolve,
   settingsSnapshot = '';
 let pageIndex = Number.isInteger(history.state?.pageIndex) ? history.state.pageIndex : 0;
 let handlingPageHistory = false;
 let restoringPageHistory = false;
+let syncScope = {};
+let manualRefresh = null;
+let manualRefreshTimer;
+const lineRefreshes = new Map();
+const lineRefreshKey = (line) => JSON.stringify([state.user?.site?.id, line]);
+function lineRefreshState(line) {
+  const route = state.baseConfig?.mes?.lines.find((item) => item.name === line);
+  return {
+    available:
+      canManage() &&
+      state.baseConfig?.mesRefreshSupported === true &&
+      state.baseConfig?.mes?.enabled,
+    enabled: !!route?.enabled && collectionGroups(state.baseConfig, route).length > 0,
+    busy: !!manualRefresh || lineRefreshes.has(lineRefreshKey(line)),
+  };
+}
+async function requestLineRefresh(line) {
+  const stateForLine = lineRefreshState(line);
+  if (!stateForLine.available || !stateForLine.enabled || stateForLine.busy) return;
+  const key = lineRefreshKey(line),
+    identity = workspaceIdentity;
+  const entry = { timer: null };
+  lineRefreshes.set(key, entry);
+  renderMonitoring(monitorContext(), { chart: false });
+  const finish = () => {
+    clearTimeout(entry.timer);
+    if (lineRefreshes.get(key) === entry) lineRefreshes.delete(key);
+    if (state.user && workspaceIdentity === identity)
+      renderMonitoring(monitorContext(), { chart: false });
+  };
+  try {
+    const result = await api('/api/mes/sync', {
+      method: 'POST',
+      body: JSON.stringify({ date: state.date, line, shift: reportScope() }),
+    });
+    if (!result.id || workspaceIdentity !== identity || lineRefreshes.get(key) !== entry) {
+      finish();
+      return;
+    }
+    const poll = async () => {
+      if (workspaceIdentity !== identity || lineRefreshes.get(key) !== entry) {
+        finish();
+        return;
+      }
+      try {
+        const progress = await api(
+          '/api/mes/refresh?' + new URLSearchParams({ id: result.id, line }),
+        );
+        if (workspaceIdentity !== identity || lineRefreshes.get(key) !== entry) {
+          finish();
+          return;
+        }
+        if (['overview', 'details'].includes(state.view)) await loadRecords(true);
+        if (progress.pending > 0) entry.timer = setTimeout(poll, 3000);
+        else finish();
+      } catch {
+        finish();
+      }
+    };
+    entry.timer = setTimeout(poll, 1000);
+  } catch {
+    finish();
+  }
+}
+
+async function requestMesRefresh(date = state.date) {
+  if (manualRefresh) return manualRefresh;
+  if (!canManage() || !state.baseConfig?.mesRefreshSupported) return loadRecords(true);
+  const siteId = state.user?.site?.id;
+  const result = await api('/api/mes/sync', { method: 'POST', body: JSON.stringify({ date }) });
+  if (!result.id) {
+    if (['overview', 'details'].includes(state.view)) await loadRecords(true);
+    return result;
+  }
+  manualRefresh = result;
+  const poll = async () => {
+    if (state.user?.site?.id !== siteId) {
+      clearTimeout(manualRefreshTimer);
+      manualRefresh = null;
+      return;
+    }
+    try {
+      const status = await api('/api/mes/refresh?' + new URLSearchParams({ id: result.id }));
+      if (['overview', 'details'].includes(state.view)) await loadRecords(true);
+      if (state.view === 'mesSync') await mesSyncPage.refresh();
+      if (status.pending > 0) manualRefreshTimer = setTimeout(poll, 5000);
+      else manualRefresh = null;
+    } catch {
+      manualRefresh = null;
+    }
+  };
+  manualRefreshTimer = setTimeout(poll, 1000);
+  return result;
+}
+
+async function saveMesIntervals(intervals) {
+  const baseline = state.baseConfig;
+  const draft = { ...baseline, mes: { ...baseline.mes, intervals } };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const latest = await api('/api/config');
+    const payload = mergeConfigurationChanges(baseline, draft, latest);
+    try {
+      const saved = await api('/api/config', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      state.config = saved;
+      return saved.mes.intervals;
+    } catch (error) {
+      if (error.code !== 'errConfigConflict' || attempt === 2) throw error;
+    }
+  }
+}
 history.replaceState({ ...history.state, pageIndex }, '', location.href);
+
+function readPageScope(search = location.search) {
+  const params = new URLSearchParams(search);
+  const date = params.get('date');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date || '') && Number.isFinite(Date.parse(date)))
+    state.date = date;
+  if (['day', 'night', 'all'].includes(params.get('shift'))) {
+    state.overviewScope = params.get('shift');
+    if (params.get('shift') !== 'all') state.shift = params.get('shift');
+  }
+  if (state.view === 'details') {
+    const line = params.get('line');
+    state.line = line ? JSON.stringify([line, params.get('model')]) : '';
+    // Production details opens from an overview line only.
+    if (!state.line) state.view = 'overview';
+  }
+  if (state.view === 'mesSync')
+    syncScope = { line: params.get('line') || '', date: date || state.date };
+}
+
+function pageAddress() {
+  const path = pagePath(state.view, state.settingsTab);
+  const params = new URLSearchParams();
+  if (state.view === 'details') {
+    const selected = productionSelection(state.line);
+    if (selected?.line || state.line) params.set('line', selected?.line || state.line);
+    if (selected?.model) params.set('model', selected.model);
+    params.set('date', state.date);
+    params.set('shift', reportScope());
+  } else if (state.view === 'mesSync') {
+    if (syncScope.line) params.set('line', syncScope.line);
+    if (syncScope.date) params.set('date', syncScope.date);
+  }
+  return path + (params.size ? '?' + params : '');
+}
 
 /** Retain real page addresses without reloading a shared settings draft. Only
  * a successful guarded transition creates history; rerenders never add pages. */
 function syncPageAddress(replace = false) {
+  if (!state.scopeInitialized && !isAdministration(state.view)) return;
   if (!state.user || (!state.config && !isAdministration(state.view)) || handlingPageHistory)
     return;
-  const path = pagePath(state.view, state.settingsTab);
-  if (!path || location.pathname === path) return;
+  const path = pageAddress();
+  if (!path || location.pathname + location.search === path) return;
   if (!replace) pageIndex++;
   history[replace ? 'replaceState' : 'pushState']({ pageIndex }, '', path);
 }
@@ -311,7 +483,11 @@ window.addEventListener('popstate', async (event) => {
   const route = resolvePage(location.pathname);
   if (!route || !Number.isInteger(nextIndex)) return;
   handlingPageHistory = true;
-  const accepted = await setView(route.view, { tab: route.tab, history: false });
+  const accepted = await setView(route.view, {
+    tab: route.tab,
+    history: false,
+    restoreScope: true,
+  });
   handlingPageHistory = false;
   if (accepted) {
     pageIndex = nextIndex;
@@ -323,11 +499,22 @@ window.addEventListener('popstate', async (event) => {
 });
 hydrate();
 $('#report-date').value = state.date;
-function toast(message) {
+function toast(message, link) {
   clearTimeout(toastTimer);
   $('#toast').textContent = message;
+  if (link) {
+    const anchor = document.createElement('a');
+    anchor.href = link.href;
+    anchor.textContent = link.label;
+    anchor.addEventListener('click', (event) => {
+      if (!followPageLink(event)) return;
+      syncScope = link.scope;
+      void setView('mesSync');
+    });
+    $('#toast').append(' ', anchor);
+  }
   $('#toast').hidden = false;
-  toastTimer = setTimeout(() => ($('#toast').hidden = true), 5000);
+  toastTimer = setTimeout(() => ($('#toast').hidden = true), link ? 10000 : 5000);
 }
 async function api(url, options = {}) {
   let res;
@@ -367,13 +554,16 @@ function siteHeaders() {
     : {};
 }
 function applyFeatureAccess() {
-  $$('[data-permission]').forEach((node) => (node.hidden = !canUse(node.dataset.permission)));
-  $('#export').hidden = state.view === 'entry' || !canUse('data.export');
+  $('#export').hidden = !canUse('data.export');
+  $('#overview-measure').hidden = !canUse('pricing.manage');
 }
 function applyAccess() {
-  $$('.personal-order-open').forEach((button) => (button.hidden = !state.user?.site));
   $$('[data-admin-only]').forEach((el) => (el.hidden = !canManage()));
+  $('[data-view="users"]').hidden = !canManageUsers();
   $('[data-view="settings"]').hidden = !canManage() || !state.user?.site;
+  $('[data-view="pricing"]').hidden = !specialPages().length;
+  $('#open-price-settings').hidden = !specialPages().length;
+  renderSpecialTabs();
   $('.template-note').hidden = !canManage() || !state.user?.site;
   $('#current-user').textContent = state.user
     ? `${state.user.username} · ${t('role_' + (state.user.systemRole === 'system_admin' ? 'system_admin' : state.user.siteRole || 'user'))}`
@@ -387,7 +577,7 @@ function applyAccess() {
   $('#board-site-name').title = state.user?.site?.site_name || '';
   $('#site-select').innerHTML =
     (state.user?.site ? '' : `<option value="">${esc(t('accessSelectSite'))}</option>`) +
-    listOrder(state.user?.sites || [], state.language, (site) => site.site_code)
+    listOrder(state.user?.sites || [])
       .map(
         (site) =>
           `<option value="${site.id}">${esc(site.site_name || site.site_code)}</option>`,
@@ -400,6 +590,14 @@ function applyAccess() {
   navigationFlyouts.accessChanged();
 }
 function showLogin(expired = false) {
+  resetOverviewMeasure();
+  pricingPageRevision++;
+  $('#pricing-list').replaceChildren();
+  for (const entry of lineRefreshes.values()) clearTimeout(entry.timer);
+  lineRefreshes.clear();
+  clearTimeout(manualRefreshTimer);
+  manualRefresh = null;
+  mesSyncPage.leave();
   state.user = null;
   document.body.classList.remove('authenticated');
   applyAccess();
@@ -418,7 +616,7 @@ function prepareSiteLogin() {
   $('#login-no-sites').hidden = !choosing || !!state.user.sites.length;
   $('#login-site').innerHTML =
     `<option value="">${esc(t('accessSelectSite'))}</option>` +
-    listOrder(state.user?.sites || [], state.language, (site) => site.site_code)
+    listOrder(state.user?.sites || [])
       .map(
         (site) =>
           `<option value="${site.id}">${esc(site.site_name || site.site_code)}</option>`,
@@ -434,6 +632,7 @@ async function initializeWorkspace(user) {
     return false;
   }
   state.user = user;
+  loadBoardDisplay();
   if (!user.site && user.systemRole !== 'system_admin') {
     document.body.classList.remove('authenticated');
     prepareSiteLogin();
@@ -447,12 +646,14 @@ async function initializeWorkspace(user) {
     return false;
   }
   workspaceIdentity = identity;
+  const requestedScope = location.search;
   const requestedPage = resolvePage(location.pathname) || { view: 'overview' };
   state.view = requestedPage.view;
   state.settingsTab = requestedPage.tab || 'structure';
   if (state.view === 'sites' && user.systemRole !== 'system_admin') state.view = 'overview';
-  if (state.view === 'users' && !canManage()) state.view = 'overview';
-  if (state.view === 'entry' && !canUse('production.write')) state.view = 'overview';
+  if (state.view === 'users' && !canManageUsers()) state.view = 'overview';
+  if (state.view === 'mesSync' && !canUse('production.read')) state.view = 'overview';
+  if (state.view === 'pricing' && !specialPages().length) state.view = 'overview';
   if (!user.site) {
     state.view = 'sites';
     document.body.classList.add('authenticated');
@@ -467,8 +668,8 @@ async function initializeWorkspace(user) {
     state.draft = null;
   }
   state.config = await api('/api/config');
-  await personalOrder.load();
   if (state.view === 'settings') beginSettingsDraft();
+  if (state.scopeInitialized) readPageScope(requestedScope);
   if (!state.scopeInitialized) {
     const date = today(),
       yesterday = new Intl.DateTimeFormat('en-CA', {
@@ -477,13 +678,18 @@ async function initializeWorkspace(user) {
         month: '2-digit',
         day: '2-digit',
       }).format(new Date(Date.now() - 86400000));
-    for (const day of [date, yesterday])
-      for (const shift of ['day', 'night'])
-        if (currentScheduleInterval(state.config, day, shift, Date.now())) {
-          state.date = day;
-          state.shift = shift;
-        }
+    if (state.config.mes?.hourly) {
+      state.date = date;
+      state.shift = clockHourShift(state.config);
+    } else
+      for (const day of [date, yesterday])
+        for (const shift of ['day', 'night'])
+          if (currentScheduleInterval(state.config, day, shift, Date.now())) {
+            state.date = day;
+            state.shift = shift;
+          }
     state.scopeInitialized = true;
+    readPageScope(requestedScope);
     $('#report-date').value = state.date;
     syncReportScopeButtons();
   }
@@ -494,6 +700,11 @@ async function initializeWorkspace(user) {
   updateHeadings();
   populateLineFilters();
   if (isAdministration(state.view)) await administration.render(state.view);
+  else if (state.view === 'mesSync') {
+    $('#mes-sync-date').value = syncScope.date || today();
+    render();
+    await mesSyncPage.enter(state.language, syncScope);
+  } else if (state.view === 'pricing') await loadPriceSettings();
   else await loadRecords();
   if (state.view === 'settings') renderSettings();
   syncPageAddress(true);
@@ -521,6 +732,7 @@ function applyTheme(theme, persist = false) {
 function overlayNavigation() {
   return (
     document.body.classList.contains('fullscreen-board') ||
+    (state.view === 'overview' && boardDisplay.rotation === 90) ||
     matchMedia('(max-width: 1100px)').matches
   );
 }
@@ -592,7 +804,7 @@ function applyLanguage(language, persist = false) {
       (el.textContent = t(el.dataset.errorCode, JSON.parse(el.dataset.errorParams || '{}'))),
   );
   $('#toast').hidden = true;
-  $('#theme-select').innerHTML = listOrder(themes, state.language, (theme) => t(theme))
+  $('#theme-select').innerHTML = listOrder(themes)
     .map((v) => `<option value="${v}">${esc(t(v))}</option>`)
     .join('');
   $('#theme-select').value = state.theme;
@@ -606,19 +818,15 @@ function applyLanguage(language, persist = false) {
     populateLineFilters();
     render();
     if (state.view === 'settings' && canManage()) renderSettings();
+    if (state.view === 'mesSync') mesSyncPage.setLanguage(state.language);
   }
 }
 function updateConnection() {
   const e = $('#connection');
-  e.innerHTML = `<i></i><span>${esc(t(state.connection))}</span>`;
-  e.classList.toggle('offline', state.connection === 'offline');
-  if (state.lastTime)
-    $('#last-updated').textContent = t('lastSync', {
-      time: new Date(state.lastTime).toLocaleTimeString(localeTags[state.language], {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
-    });
+  e.hidden = true;
+  $('#last-updated').hidden = true;
+  e.replaceChildren();
+  $('#last-updated').textContent = '';
 }
 function updateHeadings() {
   const view = state.view;
@@ -627,17 +835,30 @@ function updateHeadings() {
   $('#breadcrumb').textContent = t(view);
   $('#page-title').textContent = t(view);
   $('#page-description').textContent = t(`${view}Desc`);
+  if (view === 'pricing') {
+    // Special settings hosts sub-pages; amounts is the first of them.
+    $('#breadcrumb').textContent = t('specialSettings') + ' / ' + t('pricing');
+    document.title = `${state.user?.site?.site_code || 'BP PULSE'} · ${t('pricing')}`;
+    $('#page-title').textContent = t('specialSettings');
+    $('#page-description').textContent = t('specialSettingsDesc');
+  }
   $('#table-heading').textContent = t('tableTitle');
   $('#table-description').textContent = t('tableDesc');
-  $('#report-content').hidden = ['settings', 'help', 'sites', 'users'].includes(view);
+  $('#report-content').hidden = [
+    'settings',
+    'pricing',
+    'help',
+    'sites',
+    'users',
+    'mesSync',
+  ].includes(view);
+  $('#mes-sync-content').hidden = view !== 'mesSync';
   $('#administration-content').hidden = !isAdministration(view);
-  // Entry shows both shifts or explicit interval buttons. A second shift picker
-  // in the report toolbar would imply that it filters the whole-day sheet.
-  $('.filter-bar .segmented').hidden = view === 'entry';
   syncReportScopeButtons();
-  $('#export').hidden = view === 'entry' || !canUse('data.export');
+  $('#export').hidden = !canUse('data.export');
   $('#help-content').hidden = view !== 'help';
   $('#settings-content').hidden = view !== 'settings';
+  $('#pricing-content').hidden = view !== 'pricing' || !specialPages().length;
   $('#overview-panels').hidden = view !== 'overview';
   $('#save-settings').hidden = view !== 'settings';
   $$('[data-view]').forEach((b) => {
@@ -645,13 +866,15 @@ function updateHeadings() {
     b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false');
   });
   navigationFlyouts.setActive(view);
-  const overview = view === 'overview';
+  // The board and the line heading name the report pages themselves.
+  $('.page-heading').hidden = ['overview', 'details'].includes(view);
   $('#metric-scope-controls').hidden = !hasWholeDayScope();
-  const exportSlot = $(overview ? '#overview-operations' : '#report-export-slot');
-  if ($('#export').parentElement !== exportSlot) {
-    if (overview) exportSlot.insertBefore($('#export'), $('#enter-fullscreen'));
-    else exportSlot.append($('#export'));
-  }
+  // Details place the export button above their hourly table once it renders.
+  const exportSlot =
+    view === 'details'
+      ? $('#mes-production-detail [data-detail-export-slot]')
+      : $('#overview-export-slot');
+  if (exportSlot && $('#export').parentElement !== exportSlot) exportSlot.append($('#export'));
   updateSettingsNavigation();
 }
 function updateSettingsNavigation() {
@@ -695,46 +918,53 @@ function allRows() {
 function detailUnits() {
   const allowed = linesForGroup(
     state.config,
-    state.detailGroupId,
+    '',
     allRows().map((row) => row.line),
   );
-  return byProduction(
-    [
-      ...new Map(
-        [...productionUnits(state.config), ...allRows()]
-          .filter((row) => allowed.includes(row.line))
-          .map((row) => [productionKey(row), row]),
-      ).values(),
-    ],
-    state.language,
-  );
+  const units = [
+    ...new Map(
+      [...productionUnits(state.config), ...allRows()]
+        .filter((row) => allowed.includes(row.line))
+        .map((row) => [productionKey(row), row]),
+    ).values(),
+  ];
+  for (const line of allowed)
+    if (!units.some((unit) => unit.line === line)) units.push({ line, lineOnly: true });
+  const selected = productionSelection(state.line);
+  if (
+    selected &&
+    allowed.includes(selected.line) &&
+    !units.some((unit) => productionKey(unit) === state.line)
+  )
+    units.push(selected);
+  return byProduction(units, state.config.lines);
 }
 function detailLines() {
   return detailUnits().map(productionKey);
 }
 function getRows() {
   const lines = detailLines();
-  return byProduction(allRows(), state.language).filter(
+  return byProduction(allRows(), state.config.lines).filter(
     (row) =>
       (state.view !== 'details' || lines.includes(productionKey(row))) &&
-      (!state.line || productionKey(row) === state.line),
+      matchesProductionSelection(row, state.line),
   );
 }
 function schedule() {
   const scope = reportScope();
   if (!state.config) return [];
-  const unit = detailUnits().find((unit) => productionKey(unit) === state.line);
-  return unit
-    ? scheduleFor(state.config, unit.line, scope)
-    : scheduleCatalog(state.config, scope);
+  const line = productionSelection(state.line)?.line || state.line;
+  return line ? scheduleFor(state.config, line, scope) : scheduleCatalog(state.config, scope);
 }
 function allSlots() {
   const slots = schedule()
     .filter((s) => s.kind === 'production')
     .map((s) => ({ ...s, historical: false }));
+  const rowIds = new Set(getRows().map((row) => row.id));
   for (const r of state.records.values())
-    for (const s of r.slots)
-      if (!slots.some((v) => v.id === s.id)) slots.push({ ...s, historical: true });
+    if (rowIds.has(r.rowId))
+      for (const s of r.slots)
+        if (!slots.some((v) => v.id === s.id)) slots.push({ ...s, historical: true });
   return slots;
 }
 function measurement(record, id = state.slotId) {
@@ -742,14 +972,14 @@ function measurement(record, id = state.slotId) {
 }
 const hasData = (s) => s && ((s.actual !== null && s.actual !== undefined) || !!s.issue);
 function populateLineFilters() {
-  if (!state.config.monitoring.groups.some((g) => g.id === state.detailGroupId))
-    state.detailGroupId = '';
   const values = detailLines();
-  if (state.line && !values.includes(state.line)) state.line = '';
   const markup =
     '<option value="">' +
     esc(t('allLines')) +
     '</option>' +
+    (state.line && !values.includes(state.line)
+      ? `<option value="${esc(state.line)}">${esc(productionSelection(state.line)?.line || state.line)}</option>`
+      : '') +
     detailUnits()
       .map(
         (unit) =>
@@ -760,23 +990,12 @@ function populateLineFilters() {
           '</option>',
       )
       .join('');
-  for (const id of ['#line-select', '#detail-line']) {
-    $(id).innerHTML = markup;
-    $(id).value = state.line;
-  }
-  $('#detail-group').innerHTML =
-    '<option value="">' +
-    esc(t('allGroupOptions')) +
-    '</option>' +
-    listOrder(state.config.monitoring.groups, state.language, (group) => group.name, 'groups')
-      .map((g) => '<option value="' + esc(g.id) + '">' + esc(g.name) + '</option>')
-      .join('');
-  $('#detail-group').value = state.detailGroupId;
+  $('#line-select').innerHTML = markup;
+  $('#line-select').value = state.line;
   $('#line-total').textContent = t('lineCount', { count: values.length });
 }
 function combineShiftReports(reports) {
-  // Whole-day records are read-only projections. Entry must load each shift's
-  // own revision before saving; the merged version is only for display.
+  // Combine the two shift reports when the current source has no whole-day projection.
   const savedByShift = Object.fromEntries(
     reports.map(([shift, data]) => [
       shift,
@@ -827,16 +1046,10 @@ function combineShiftReports(reports) {
   return {
     configVersion: reports[0]?.[1].configVersion,
     serverTime: Math.max(...reports.map(([, data]) => data.serverTime || 0)),
+    reportConfig: reports[0]?.[1].reportConfig,
     records: [...savedIds].map((id) => combined(id, false)).filter(Boolean),
     defaults: Object.fromEntries(
       [...defaultIds].map((id) => [id, combined(id, true)]).filter(([, value]) => value),
-    ),
-    rowVersions: Object.fromEntries(
-      [
-        ...new Set(
-          reports.flatMap(([, data]) => Object.keys(data.rowVersions || {}).map(Number)),
-        ),
-      ].map((id) => [id, Math.max(...reports.map(([, data]) => data.rowVersions?.[id] || 0))]),
     ),
     activity: Object.assign({}, ...reports.map(([, data]) => data.activity || {})),
   };
@@ -844,8 +1057,10 @@ function combineShiftReports(reports) {
 async function loadRecords(background = false) {
   background = background === true;
   if (!state.config || (background && state.refreshing)) return;
+  if (background && state.view === 'overview' && overviewMeasure === 'price') {
+    void refreshOverviewRates();
+  }
   state.refreshing = true;
-  $('#refresh-now').disabled = true;
   const seq = ++state.sequence;
   if (!background) {
     state.loading = true;
@@ -858,37 +1073,61 @@ async function loadRecords(background = false) {
   updateConnection();
   try {
     const scope = reportScope();
+    const date = state.date;
     const shifts = hasWholeDayScope() ? ['day', 'night'] : [scope];
-    const reports = await Promise.all(
-      shifts.map(async (shift) => {
-        const data = await api(`/api/records?date=${state.date}&shift=${shift}`);
-        if (!data.defaults) {
-          const defaults = await api(`/api/defaults?date=${state.date}&shift=${shift}`);
-          data.defaults = defaults.rows || defaults.defaults || defaults;
-        }
-        return [shift, data];
-      }),
-    );
-    if (new Set(reports.map(([, data]) => data.configVersion)).size > 1)
-      throw new Error(t('configChanged'));
+    let reports, latest;
+    // Both shifts and the configuration must describe the same version. MES
+    // discovery can commit between reads; retry the whole read, never combine it.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      reports = await Promise.all(
+        shifts.map(async (shift) => {
+          const data = await api(`/api/records?date=${date}&shift=${shift}`);
+          if (!data.defaults) {
+            const defaults = await api(`/api/defaults?date=${date}&shift=${shift}`);
+            data.defaults = defaults.rows || defaults.defaults || defaults;
+          }
+          return [shift, data];
+        }),
+      );
+      if (seq !== state.sequence) return;
+      if (new Set(reports.map(([, data]) => data.configVersion)).size > 1) continue;
+      const version = reports[0][1].configVersion;
+      latest =
+        version === state.baseConfig.version ? state.baseConfig : await api('/api/config');
+      if (seq !== state.sequence) return;
+      if (latest.version === version) break;
+      latest = null;
+    }
+    if (!latest || new Set(reports.map(([, data]) => data.configVersion)).size > 1) {
+      const error = new Error(t('errRefreshConflict'));
+      error.code = 'errRefreshConflict';
+      throw error;
+    }
     const dailyReport = reports.length === 2 ? combineShiftReports(reports) : null;
     const data = scope === 'all' ? dailyReport : reports.find(([shift]) => shift === scope)[1];
     if (seq !== state.sequence) return;
-    if (data.configVersion !== state.config.version) {
-      state.config = await api('/api/config');
-      if (!personalOrder.busy) await personalOrder.load();
+    if (latest.version !== state.baseConfig.version) {
+      state.config = latest;
       if (seq !== state.sequence) return;
     }
     state.dailyReport = dailyReport;
+    state.reportConfig = data.reportConfig || null;
     state.defaults = data.defaults || {};
     state.records = new Map(data.records.map((r) => [r.rowId, r]));
-    state.rowVersions = data.rowVersions || {};
     state.activity = data.activity || {};
     state.serverOffset = (data.serverTime || Date.now()) - Date.now();
-    state.loadedScope = `${state.date}|${scope}`;
+    state.loadedScope = `${date}|${scope}`;
     state.loading = false;
     state.connection = 'connected';
     state.lastTime = Date.now();
+    if (state.view === 'settings' && state.draft) {
+      if (!settingsDirty() && !settingsFailure && !settingsInputFocused()) {
+        state.draft = structuredClone(state.baseConfig);
+        settingsSnapshot = JSON.stringify(state.draft);
+        renderSettings();
+      }
+      updateSettingsSaveState();
+    }
     populateLineFilters();
     render();
     updateConnection();
@@ -905,41 +1144,135 @@ async function loadRecords(background = false) {
   } finally {
     if (seq === state.sequence) {
       state.refreshing = false;
-      $('#refresh-now').disabled = false;
       configureAutoRefresh();
     }
   }
 }
 function render() {
+  if (state.view === 'details') syncPageAddress(true);
+  const selection = productionSelection(state.line);
+  mesDetail.update({
+    siteId: state.user?.site?.id,
+    view: state.view,
+    enabled: !!(
+      state.baseConfig?.mes?.hourly ||
+      state.baseConfig?.mes?.enabled ||
+      state.baseConfig?.mes?.managedCatalogs
+    ),
+    date: state.date,
+    shift: reportScope(),
+    line: selection?.line || state.line,
+    model: selection?.model || '',
+    language: state.language,
+    version: state.config?.version,
+    refreshedAt: state.lastTime,
+    notesConfig: state.baseConfig,
+    canAnnotate: canUse('issues.write'),
+  });
+  document.body.classList.toggle('mes-hourly-mode', !!state.config?.mesReporting);
+  updateSyncAnalysis();
   if (isAdministration(state.view)) {
     administration?.render(state.view);
     return;
   }
   administration?.hide();
   if (!state.config) return;
+  if (state.view === 'mesSync') return;
   $('#line-dashboard').hidden = state.view !== 'overview';
-  $('#entry-content').hidden = state.view !== 'entry';
-  if (state.view === 'entry') entryController?.render();
+  if (state.view === 'pricing') return;
   applyFeatureAccess();
   if (state.view === 'help')
     $('#help-content').innerHTML = helpMarkup({
-      role: state.user.role,
+      canManage: canManage(),
+      canManageUsers: canUse('users.manage'),
       systemRole: state.user.systemRole,
+      mesRefreshSupported: state.baseConfig?.mesRefreshSupported,
       language: state.language,
       t,
       esc,
       icon,
     });
-  $('.records-panel').hidden = state.view !== 'details';
+  const mesAnalysis = !!(
+    state.baseConfig?.mes?.hourly ||
+    state.baseConfig?.mes?.enabled ||
+    state.baseConfig?.mes?.managedCatalogs
+  );
+  $('.records-panel').hidden = state.view !== 'details' || mesAnalysis || !getRows().length;
+  renderDetailPersonnel(mesAnalysis);
   $('#detail-heading').hidden = state.view !== 'details';
-  $('#detail-filters').hidden = state.view !== 'details';
-  $('#board-context').textContent =
-    state.date + ' / ' + t(reportScope() === 'all' ? 'overviewAll' : reportScope());
   renderVisuals();
+  refreshLineDetailAnalysis($('#line-detail-dialog'), {
+    siteId: state.user?.site?.id,
+    language: state.language,
+    refreshedAt: state.lastTime,
+    version: state.config?.version,
+  });
   renderSlotTabs();
   renderTable();
   $('#export').disabled = state.loading;
 }
+const mesDetail = createMesDetail({
+  container: $('#mes-production-detail'),
+  api,
+  esc,
+  icon,
+  exportButton: $('#export'),
+});
+function renderDetailPersonnel(mesAnalysis) {
+  const panel = $('#detail-personnel');
+  panel.hidden = state.view !== 'details' || !mesAnalysis;
+  if (panel.hidden) return;
+  const rows = getRows();
+  const records = [...state.records.values(), ...Object.values(state.defaults)];
+  panel.innerHTML = ['day', 'night', 'owners']
+    .map((role) => {
+      const people = new Map();
+      for (const row of rows)
+        for (const person of productionPersonnel(
+          state.config,
+          row,
+          role,
+          records,
+          state.date,
+          Date.now() + state.serverOffset,
+        ))
+          people.set(JSON.stringify([person.name, person.job]), person);
+      return people.size
+        ? `<div class="shift-people"><strong>${esc(t(role === 'owners' ? 'owner' : role))}</strong><span class="personnel-list">${personnelMarkup([...people.values()], t, esc)}</span></div>`
+        : '';
+    })
+    .join('');
+  if (!panel.textContent.trim()) panel.hidden = true;
+}
+const syncAnalysis = createMesDetail({
+  container: $('#mes-sync-analysis'),
+  api,
+  esc,
+  technical: true,
+});
+const mesSyncPage = createMesSyncPage({
+  container: $('#mes-sync-management'),
+  api,
+  esc,
+  canManage: () => canManage() && state.baseConfig?.mesRefreshSupported === true,
+  requestRefresh: requestMesRefresh,
+  saveIntervals: saveMesIntervals,
+});
+$('#mes-sync-date').value = today();
+function updateSyncAnalysis() {
+  syncAnalysis.update({
+    siteId: state.user?.site?.id,
+    view: state.view,
+    enabled: $('#mes-sync-source-panel').open,
+    date: $('#mes-sync-date').value || today(),
+    line: syncScope.line || '',
+    shift: 'all',
+    language: state.language,
+    version: state.baseConfig?.version,
+  });
+}
+$('#mes-sync-source-panel').addEventListener('toggle', updateSyncAnalysis);
+$('#mes-sync-date').addEventListener('change', updateSyncAnalysis);
 function renderVisuals() {
   const breaks = schedule().filter((s) => s.kind === 'break');
   $('#break-summary').textContent = breaks.length
@@ -968,8 +1301,6 @@ function monitorRecords(saved = state.records, defaults = state.defaults) {
 function monitorContext() {
   const scope = reportScope();
   const board = document.body.classList.contains('fullscreen-board');
-  const cards = $('#line-cards'),
-    cardStyle = board ? getComputedStyle(cards) : null;
   const config = {
     ...state.config,
     schedules: {
@@ -979,9 +1310,7 @@ function monitorContext() {
   };
   return {
     config,
-    editor: overviewEditor,
-    expansionKey: overviewEditor.key || expandedMonitorKey(state.date),
-    focusKey: overviewEditor.focusKey,
+    expansionKey: expandedMonitorKey(state.date),
     records: monitorRecords(),
     dailyRecords: state.dailyReport
       ? monitorRecords(
@@ -993,48 +1322,100 @@ function monitorContext() {
     shift: scope,
     activity: state.activity,
     now: Date.now() + state.serverOffset,
-    groupId: state.view === 'details' ? state.detailGroupId : state.groupId,
+    groupId: state.view === 'details' ? '' : state.groupId,
+    issueFilters: state.issueFilters,
+    colorFilters: state.colorFilters,
+    setOverviewFilters: (issues, colors) => {
+      state.issueFilters = issues;
+      state.colorFilters = colors;
+      renderChart();
+    },
     detail: state.view === 'details',
     board,
-    boardPage: monitorPaging.page,
-    paging: monitorPaging,
-    boardSize: board
-      ? overviewEditor.active || expandedMonitorKey(state.date)
-        ? 1
-        : fitMonitorPage(
-            cards.clientHeight,
-            parseFloat(cardStyle.getPropertyValue('--monitor-row-height')),
-            parseFloat(cardStyle.rowGap),
-          )
-      : pageSize,
     language: state.language,
-    alertFilter: state.view === 'overview' ? state.alertFilter || 'all' : 'all',
-    metricScope: stored('bp-metric-scope') === 'day' ? 'day' : 'interval',
+    metricScope: ['day', 'cumulative'].includes(stored('bp-metric-scope'))
+      ? stored('bp-metric-scope')
+      : 'interval',
+    priceMode:
+      state.view === 'overview' && canUse('pricing.manage') && overviewMeasure === 'price',
+    priceRates: overviewRates,
+    priceError: overviewRateError ? t(overviewRateError) : null,
     chartLine: state.view === 'details' ? state.line : state.chartLine,
+    lineRefreshState,
     t,
     esc,
     number,
     icon,
+    notesConfig: state.baseConfig,
+    canAnnotate: canUse('issues.write'),
+  };
+}
+document.addEventListener('production-notes-changed', () => void loadRecords(true));
+function resetOverviewMeasure() {
+  rateRevision++;
+  overviewMeasure = 'quantity';
+  overviewRates = null;
+  overviewRateError = null;
+}
+async function refreshOverviewRates() {
+  const revision = ++rateRevision;
+  try {
+    const { rates } = await api('/api/production/price-rates');
+    if (revision !== rateRevision) return;
+    overviewRates = rates;
+    overviewRateError = null;
+  } catch (error) {
+    if (revision !== rateRevision) return;
+    overviewRates = null;
+    overviewRateError = error.code || 'errServer';
+    if (['errForbidden', 'errSiteChanged'].includes(error.code)) {
+      state.user.permissions = state.user.permissions.filter(
+        (code) => code !== 'pricing.manage',
+      );
+      resetOverviewMeasure();
+      applyFeatureAccess();
+      toast(error.message);
+    }
+  }
+  if (state.config && state.view === 'overview') renderChart();
+}
+for (const button of $$('[data-overview-measure]')) {
+  button.onclick = () => {
+    if (!canUse('pricing.manage') || button.dataset.overviewMeasure === overviewMeasure) return;
+    if (button.dataset.overviewMeasure === 'quantity') resetOverviewMeasure();
+    else {
+      overviewMeasure = 'price';
+      void refreshOverviewRates();
+    }
+    renderChart();
   };
 }
 function renderChart() {
   hideTrendTooltip();
-  $('#overview-panels').hidden = state.view !== 'details';
-  const detailUnit = detailUnits().find((unit) => productionKey(unit) === state.line);
-  $('#detail-line-title').innerHTML = detailUnit
-    ? productionIdentityMarkup(detailUnit, esc, { singleLine: true })
-    : esc(
-        state.config.monitoring.groups.find((g) => g.id === state.detailGroupId)?.name ||
-          t('allLines'),
-      );
+  $('#overview-panels').hidden =
+    state.view !== 'details' ||
+    !getRows().length ||
+    !!(
+      state.baseConfig?.mes?.hourly ||
+      state.baseConfig?.mes?.enabled ||
+      state.baseConfig?.mes?.managedCatalogs
+    );
   applyBoardDisplay();
   for (const button of document.querySelectorAll('[data-metric-scope]')) {
     const selected =
-      button.dataset.metricScope === (stored('bp-metric-scope') === 'day' ? 'day' : 'interval');
+      button.dataset.metricScope ===
+      (['day', 'cumulative'].includes(stored('bp-metric-scope'))
+        ? stored('bp-metric-scope')
+        : 'interval');
     button.setAttribute('aria-pressed', String(selected));
   }
+  for (const button of $$('[data-overview-measure]')) {
+    button.setAttribute(
+      'aria-pressed',
+      String(button.dataset.overviewMeasure === overviewMeasure && canUse('pricing.manage')),
+    );
+  }
   if (state.config?.monitoring) renderMonitoring(monitorContext());
-  updateCurrentInterval();
 }
 function renderSlotTabs() {
   const slots = allSlots();
@@ -1113,14 +1494,26 @@ function renderTable() {
                 ? 'filled'
                 : 'pending',
           archived = !state.config.rows.find((v) => v.id === row.id)?.active;
-        const staffShift = reportScope() === 'all' ? s?.shift || state.shift : state.shift;
-        const assigned = personnelNames(
-          r || state.defaults[row.id],
-          staffShift,
-          (staffShift === 'day' ? r?.dayTeam : r?.nightTeam) ||
-            state.defaults[row.id]?.[staffShift === 'day' ? 'dayTeam' : 'nightTeam'],
-        );
-        return `<tr><td class="entry-cell" data-label="${esc(t('actions'))}"><button class="edit-button" ${stationHasOutput(row, state.config) ? '' : 'disabled'} data-edit="${row.id}" aria-label="${esc(t('edit'))} ${esc(row.line)} ${esc(row.station || row.job)}">${icon('edit')}${esc(t(stationHasOutput(row, state.config) ? (r ? 'edit' : 'enter') : 'noOutput'))}</button></td><td data-label="${esc(t('lineStation'))}"><div class="station-cell"><span class="station-details">${productionIdentityMarkup(row, esc)}<small>${esc(row.station ? t('stationLabel', { name: row.station }) : t('noStation'))}${archived ? ' · ' + esc(t('archived')) : ''}</small></span></div></td><td data-label="${esc(t('job'))}">${row.job ? `<span class="job-tag" title="${esc(row.job)}">${esc(row.job)}</span>` : '—'}</td><td data-label="${esc(t('assignedStaff'))}" class="team-cell" tabindex="0" title="${esc(assigned.join('\n'))}"><span class="team-day">${assigned.map((name) => '<span class="person-name">' + esc(name) + '</span>').join('') || '—'}</span></td><td data-label="${esc(t('target'))}" class="number ${s?.target == null ? 'muted' : ''}">${number(s?.target)}</td><td data-label="${esc(t('actual'))}" class="number ${s?.actual == null ? 'muted' : ''}">${number(s?.actual)}</td><td data-label="${esc(t('gap'))}" class="number">${gapHtml(s?.target, s?.actual)}</td><td data-label="${esc(t('issueOwner'))}" class="issue-cell" tabindex="0" title="${esc(t('issue') + ': ' + (s?.issue || '\u2014') + '\n' + t('owner') + ': ' + (r?.owner || '\u2014'))}">${s?.issue ? `<span class="issue-text" title="${esc(s.issue)}">${esc(s.issue)}</span>` : '<span class="muted">—</span>'}${(r ? r.owner : state.defaults[row.id]?.owner) ? `<small class="issue-owner" title="${esc(r?.owner || state.defaults[row.id]?.owner)}">${esc(r?.owner || state.defaults[row.id]?.owner)}</small>` : ''}</td><td data-label="${esc(t('status'))}"><span class="status-tag ${status}"><i></i>${esc(t(status === 'issue' ? 'hasIssue' : status))}</span></td></tr>`;
+        const people = ['day', 'night', 'owners']
+          .map((role) => {
+            const assigned = productionPersonnel(
+              state.config,
+              row,
+              role,
+              [...state.records.values(), ...Object.values(state.defaults)],
+              state.date,
+              Date.now() + state.serverOffset,
+            );
+            return assigned.length
+              ? '<span class="shift-people"><strong>' +
+                  esc(t(role === 'owners' ? 'owner' : role)) +
+                  '</strong><span class="personnel-list">' +
+                  personnelMarkup(assigned, t, esc) +
+                  '</span></span>'
+              : '';
+          })
+          .join('');
+        return `<tr><td data-label="${esc(t('lineStation'))}"><div class="station-cell"><span class="station-details">${productionIdentityMarkup(row, esc)}<small>${esc(row.station ? t('stationLabel', { name: row.station }) : t('noStation'))}${archived ? ' · ' + esc(t('archived')) : ''}</small></span></div></td><td data-label="${esc(t('job'))}">${row.job ? `<span class="job-tag" title="${esc(row.job)}">${esc(row.job)}</span>` : '—'}</td><td data-label="${esc(t('shiftPersonnel'))}" class="team-cell">${people}</td><td data-label="${esc(t('target'))}" class="number ${s?.target == null ? 'muted' : ''}">${number(s?.target)}</td><td data-label="${esc(t('actual'))}" class="number ${s?.actual == null ? 'muted' : ''}">${number(s?.actual)}</td><td data-label="${esc(t('gap'))}" class="number">${gapHtml(s?.target, s?.actual)}</td><td data-label="${esc(t('issue'))}" class="issue-cell">${s?.issue ? `<span class="issue-text">${esc(s.issue)}</span>` : '<span class="muted">—</span>'}</td><td data-label="${esc(t('status'))}"><span class="status-tag ${status}"><i></i>${esc(t(status === 'issue' ? 'hasIssue' : status))}</span></td></tr>`;
       })
       .join('') ||
     `<tr><td colspan="9" class="empty-cell"><strong>${esc(t('noResults'))}</strong><span>${esc(t('noResultsDesc'))}</span></td></tr>`;
@@ -1165,6 +1558,7 @@ $('#confirm-dialog').addEventListener('cancel', (e) => {
   finishConfirm(false);
 });
 function updateSettingsSaveState() {
+  const conflict = !!state.draft && state.draft.version !== state.baseConfig?.version;
   const issueListValid = !state.draft || validateIssuePresets(issuePresets(state.draft));
   const policiesValid =
     !state.draft ||
@@ -1172,25 +1566,56 @@ function updateSettingsSaveState() {
       [...document.querySelectorAll('[data-policy-field]')].every(
         (input) => input.validity.valid,
       ));
+  const targetsValid = $$('[data-line-daily-target]').every((input) => input.validity.valid);
+  const lineFieldsValid = $$('[data-mapping-line-filter]').every(
+    (input) => input.validity.valid,
+  );
   const status = settingsSaving
     ? 'saving'
-    : !issueListValid
-      ? 'errIssuePresets'
-      : !policiesValid
-        ? 'errMonitoring'
-        : localSettingsDraftSaved() && settingsDirty()
-          ? 'settingsDraftSaved'
-          : settingsDirty()
-            ? 'settingsUnsaved'
-            : 'settingsUpToDate';
+    : settingsFailure
+      ? settingsFailure
+      : conflict
+        ? 'settingsDraftConflict'
+        : !lineFieldsValid
+          ? 'errPendingLineStation'
+          : !targetsValid
+            ? 'errCount'
+            : !issueListValid
+              ? 'errIssuePresets'
+              : !policiesValid
+                ? 'errMonitoring'
+                : localSettingsDraftSaved() && settingsDirty()
+                  ? 'settingsDraftSaved'
+                  : settingsDirty()
+                    ? 'settingsUnsaved'
+                    : 'settingsUpToDate';
   $('#settings-save-status').textContent = t(status);
+  $('#settings-save-status').dataset.state = settingsSaving
+    ? 'saving'
+    : settingsFailure
+      ? 'error'
+      : settingsDirty() || conflict
+        ? 'draft'
+        : 'saved';
+  const editor = $('[data-line-editor-state]');
+  if (editor) {
+    const text = lineConfigurationMessages[state.language] || lineConfigurationMessages.en;
+    editor.dataset.draft = String(settingsDirty() || conflict);
+    editor.textContent = settingsDirty() || conflict ? text.editorDraft : text.editorSaved;
+  }
   const scheduleStatus = $('[data-schedule-save-state]');
   if (scheduleStatus) {
     scheduleStatus.textContent = t(status);
     scheduleStatus.dataset.unsaved = String(settingsDirty());
   }
   for (const button of $$('[data-save-settings]')) {
-    button.disabled = settingsSaving || !issueListValid || !policiesValid;
+    button.disabled =
+      settingsSaving ||
+      issueUploads > 0 ||
+      !issueListValid ||
+      !policiesValid ||
+      !targetsValid ||
+      !lineFieldsValid;
     button.innerHTML = icon('check') + esc(t(settingsSaving ? 'saving' : 'saveSettings'));
   }
   for (const button of $$('[data-save-draft]')) button.disabled = settingsSaving;
@@ -1200,6 +1625,11 @@ function updateSettingsSaveState() {
     state.draft?.version !== state.config?.version
       ? 'settingsDraftConflict'
       : 'settingsDraftHint',
+  );
+}
+function settingsInputFocused() {
+  return !!document.activeElement?.matches(
+    '#settings-body input, #settings-body textarea, #settings-body select',
   );
 }
 function settingsDirty() {
@@ -1215,24 +1645,40 @@ function settingsNeedProtection() {
 function settingsDraftKey() {
   return `bp-settings-draft:${state.user.id}:${state.user.site.id}`;
 }
+function settingsLineKey() {
+  return `bp-settings-line:${state.user.id}:${state.user.site.id}`;
+}
+function selectConfigurationLine(name) {
+  if (!state.draft?.lines.includes(name)) return;
+  state.mappingLine = name;
+  state.targetSourceLine = name;
+  stored(settingsLineKey(), name);
+}
 function beginSettingsDraft() {
+  settingsFailure = '';
   state.draft = structuredClone(state.config);
   settingsSnapshot = JSON.stringify(state.draft);
   localDraftSnapshot = '';
   try {
-    const saved = JSON.parse(
-      stored(settingsDraftKey()) ||
-        (state.user.site.id === 1
-          ? stored(`bp-settings-draft:${state.user.username}`)
-          : null) ||
-        'null',
-    );
+    const key = settingsDraftKey();
+    let serialized = stored(key);
+    if (!serialized && state.user.site.id === 1) {
+      const oldKey = 'bp-settings-draft:' + state.user.username;
+      serialized = stored(oldKey);
+      if (serialized) {
+        stored(key, serialized);
+        if (stored(key) === serialized) stored(oldKey, null);
+      }
+    }
+    const saved = JSON.parse(serialized);
     const draft = saved?.draft;
     // Check the browser-storage envelope before using it as a renderable draft.
     if (
       draft &&
       typeof saved.baseline === 'string' &&
+      JSON.stringify(draft) !== saved.baseline &&
       Number.isInteger(draft.version) &&
+      draft.version >= (state.config.staffingResetVersion || 0) &&
       ['lines', 'jobs', 'stations', 'rows', 'personnel'].every((key) =>
         Array.isArray(draft[key]),
       ) &&
@@ -1246,38 +1692,32 @@ function beginSettingsDraft() {
     }
   } catch {}
   // Filters and batch pairs are UI state, never fields in the shared configuration.
-  state.mappingLine = null;
-  state.mappingModel = '';
-  state.unitFilterLine = '';
-  state.unitAdd = { line: '', model: '' };
+  state.mappingLine = stored(settingsLineKey());
   state.staffingLine = null;
-  state.staffingModel = '';
+  state.targetSourceLine = null;
   state.staffChoices = {};
-  state.targetLine = null;
   state.personJob = null;
   state.mappingBatch = [{ job: '', station: '' }];
 }
 async function setView(view, options = {}) {
   if ((!state.config && !isAdministration(view)) || !state.user || !pagePath(view))
     return false;
-  if (administration?.isBusy() || switchingSite || personalOrder.busy) return false;
-  if (view !== state.view && !(await overviewEditor.guard())) return false;
+  if (administration?.isBusy() || switchingSite) return false;
   if (
     (view === 'sites' && state.user.systemRole !== 'system_admin') ||
-    (view === 'users' && !canManage()) ||
-    (view === 'entry' && !canUse('production.write'))
+    (view === 'users' && !canManageUsers()) ||
+    (view === 'pricing' && !specialPages().length) ||
+    (view === 'mesSync' && !canUse('production.read'))
   ) {
     toast(t('errForbidden'));
-    return false;
-  }
-  if (!(await overviewEditor.guard()) || !(await entryController?.canLeave())) {
-    toast(t('resolveEntryChanges'));
     return false;
   }
   if (view === 'settings' && !canManage()) {
     toast(t('errForbidden'));
     return false;
   }
+  // Production details opens from an overview line only.
+  if (view === 'details' && !state.line) view = 'overview';
   if (
     state.view === 'settings' &&
     view !== 'settings' &&
@@ -1287,7 +1727,19 @@ async function setView(view, options = {}) {
     return false;
   if (settingsSaving) return false;
   if (view !== 'overview') await leaveFullscreen();
+  if (state.view === 'mesSync' && view !== 'mesSync') mesSyncPage.leave();
+  if (state.view === 'overview' && view !== 'overview') resetOverviewMeasure();
+  if (state.view === 'pricing' && view !== 'pricing') {
+    pricingPageRevision++;
+    $('#pricing-list').replaceChildren();
+  }
   state.view = view;
+  if (options.restoreScope) {
+    readPageScope();
+    $('#report-date').value = state.date;
+    syncReportScopeButtons();
+  }
+  if (view === 'details') populateLineFilters();
   if (view === 'settings' && options.tab) state.settingsTab = options.tab;
   state.page = 1;
   state.status = 'all';
@@ -1300,7 +1752,12 @@ async function setView(view, options = {}) {
   if (options.history !== false) syncPageAddress();
   updateHeadings();
   if (isAdministration(view)) await administration.render(view);
-  else if (view === 'settings') renderSettings();
+  else if (view === 'mesSync') {
+    $('#mes-sync-date').value = syncScope.date || today();
+    render();
+    await mesSyncPage.enter(state.language, syncScope);
+  } else if (view === 'settings') renderSettings();
+  else if (view === 'pricing') await loadPriceSettings();
   else if (
     view !== 'help' &&
     (state.loadedScope !== `${state.date}|${reportScope()}` ||
@@ -1328,6 +1785,7 @@ function setupBlockedReason(access) {
   });
 }
 function openSettingsStep(key) {
+  if (key === 'targets') key = 'workforce';
   if (!state.draft || settingsSaving || !setupSteps.includes(key)) return;
   const access = setupAccess(state.draft)[key];
   if (!access.enabled) return toast(setupBlockedReason(access));
@@ -1403,19 +1861,160 @@ function updateStaffSelection(field) {
   field.querySelector('[data-action="staff-clear-selection"]').disabled = !people.length;
 }
 
+async function loadPriceSettings() {
+  const revision = ++pricingPageRevision;
+  const list = $('#pricing-list');
+  const status = $('#pricing-status');
+  list.replaceChildren();
+  $('#pricing-error').hidden = true;
+  status.dataset.i18n = 'accessLoading';
+  status.textContent = t('accessLoading');
+  status.hidden = false;
+  const version = state.user?.siteVersion;
+  if (!canUse('pricing.manage')) return;
+  try {
+    const data = await api('/api/settings/model-prices');
+    if (
+      revision !== pricingPageRevision ||
+      state.view !== 'pricing' ||
+      !canUse('pricing.manage') ||
+      state.user.siteVersion !== version
+    )
+      return;
+    renderPricing(data);
+  } catch (error) {
+    if (revision !== pricingPageRevision || state.view !== 'pricing') return;
+    showError('#pricing-error', error);
+    status.removeAttribute('data-i18n');
+    status.textContent = '';
+  }
+}
+// Job menus are top-layer popovers: place each under its trigger when it opens.
+document.addEventListener(
+  'beforetoggle',
+  (event) => {
+    const menu = event.target;
+    if (!menu.matches?.('[data-line-job-menu]') || event.newState !== 'open') return;
+    const rect = menu.parentElement.querySelector('.line-job-trigger').getBoundingClientRect();
+    const width = Math.max(rect.width, 180);
+    menu.style.minWidth = `${width}px`;
+    menu.style.left = `${Math.max(8, Math.min(rect.left, innerWidth - width - 8))}px`;
+    const below = innerHeight - rect.bottom;
+    menu.style.top =
+      below >= 200 || below >= rect.top
+        ? `${rect.bottom + 4}px`
+        : `${Math.max(8, rect.top - Math.min(menu.childElementCount * 36 + 12, 260) - 4)}px`;
+  },
+  true,
+);
+const pricingSelects = initializeSearchSelects($('#pricing-add'));
+const usdText = (cents) => (cents === null ? '' : (cents / 100).toFixed(2));
+const usdValue = (field) => (field.value === '' ? null : Number(field.value).toFixed(2));
+let pricingRows = [];
+/** One add row (model picker with free input + amount); below, only the amounts added. */
+function renderPricing({ prices, models = [] }) {
+  pricingRows = prices;
+  pricingSelects.close();
+  const add = $('#pricing-add');
+  add.elements.usd.value = '';
+  $('#pricing-model-field').innerHTML = searchSelectMarkup({
+    id: 'pricing-model',
+    attributes: 'pricing-model',
+    value: '',
+    options: models,
+    label: t('modelPriceModel'),
+    empty: t('modelPriceNoModels'),
+    noMatches: t('modelPriceCustom'),
+    esc,
+    required: true,
+  });
+  $('#pricing-list').innerHTML = listOrder(prices)
+    .map(
+      ({ model, cents }) =>
+        `<tr data-price-model="${esc(model)}"><td>${esc(model)}</td><td><input type="number" inputmode="decimal" min="0" max="999999999.99" step="0.01" required data-price-edit aria-label="${esc(model + ' ' + t('modelPriceUsd'))}" value="${usdText(cents)}"></td><td><button type="button" class="icon-button" data-price-delete aria-label="${esc(t('modelPriceDelete') + ' ' + model)}" title="${esc(t('modelPriceDelete'))}">${icon('trash')}</button></td></tr>`,
+    )
+    .join('');
+  $('.amount-table').hidden = !prices.length;
+  const status = $('#pricing-status');
+  status.dataset.i18n = 'priceEmpty';
+  status.textContent = t('priceEmpty');
+  status.hidden = prices.length > 0;
+}
+async function savePrice(owner, model, usd) {
+  if (!canUse('pricing.manage') || owner.inert) return false;
+  owner.inert = true;
+  $('#pricing-error').hidden = true;
+  try {
+    const data = await api('/api/settings/model-prices', {
+      method: 'PUT',
+      body: JSON.stringify({ model, usd }),
+    });
+    if (state.view === 'pricing') renderPricing(data);
+    toast(t('accessSaved'));
+    return true;
+  } catch (error) {
+    showError('#pricing-error', error);
+    return false;
+  } finally {
+    owner.inert = false;
+  }
+}
+$('#pricing-add').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const model = form.querySelector('[data-pricing-model]').value.trim();
+  if (!model || form.elements.usd.value === '') return form.reportValidity();
+  if (
+    pricingRows.some((row) => row.model === model) &&
+    !(await confirmAction(
+      'modelPriceOverwriteTitle',
+      'modelPriceOverwrite',
+      'confirm',
+      'cancel',
+      {
+        model,
+      },
+    ))
+  )
+    return;
+  await savePrice(form, model, usdValue(form.elements.usd));
+});
+$('#pricing-list').addEventListener('change', (event) => {
+  const input = event.target.closest('[data-price-edit]');
+  if (!input || !input.reportValidity() || input.value === '') return;
+  const row = input.closest('[data-price-model]');
+  void savePrice(row, row.dataset.priceModel, usdValue(input));
+});
+$('#pricing-list').addEventListener('click', async (event) => {
+  const row = event.target.closest('[data-price-delete]')?.closest('[data-price-model]');
+  if (!row) return;
+  const model = row.dataset.priceModel;
+  if (
+    !(await confirmAction('modelPriceDelete', 'modelPriceDeleteConfirm', 'remove', 'cancel', {
+      model,
+    }))
+  )
+    return;
+  void savePrice(row, model, null);
+});
+$('#open-price-settings').onclick = (event) => {
+  if (followPageLink(event)) void setView('pricing');
+};
+
 function renderSettings() {
   if (!state.draft || !canManage()) return;
+  searchSelects.close();
   const access = setupAccess(state.draft);
   if (!access[state.settingsTab]?.enabled) {
     const missing = access[state.settingsTab]?.missing || ['structure'];
     state.settingsTab = missing[0];
     syncPageAddress(true);
   }
-  const mappingUnit = mappingSelection(state.draft, state.mappingLine, state.mappingModel);
-  state.mappingLine = mappingUnit?.line || null;
-  state.mappingModel = mappingUnit?.model || null;
-  if (state.targetLine !== '' && !state.draft.lines.includes(state.targetLine))
-    state.targetLine = productionUnits(state.draft)[0]?.line || state.draft.lines[0] || '';
+  if (!state.draft.lines.includes(state.mappingLine)) {
+    if (state.mappingLine) toast(t('settingsLineUnavailable'));
+    state.mappingLine = state.draft.lines[0] || '';
+    stored(settingsLineKey(), state.mappingLine);
+  }
   updateSettingsNavigation();
   renderSetupProgress();
   $$('[data-settings-tab]').forEach((button) => {
@@ -1433,17 +2032,14 @@ function renderSettings() {
       lineStaffingMarkup({
         ...context,
         selectedLine: state.staffingLine,
-        selectedModel: state.staffingModel,
         choices: state.staffChoices,
       }),
     workforce: () =>
-      staffSettingsMarkup({
+      lineConfigurationMarkup({
         ...context,
         selectedLine: state.mappingLine,
-        selectedModel: state.mappingModel,
-        batchPairs: state.mappingBatch,
+        draftDirty: settingsDirty(),
       }),
-    targets: () => targetsSettingsMarkup({ ...context, selectedLine: state.targetLine }),
     groups: () => groupSettings(context),
     alerts: () => alertSettings(context),
     appearance: () => appearanceMarkup(),
@@ -1453,6 +2049,12 @@ function renderSettings() {
   syncSchedulePicker();
   updateSettingsSaveState();
 }
+function validateLineField(input) {
+  const text = lineConfigurationMessages[state.language] || lineConfigurationMessages.en;
+  const message = state.draft.lines.includes(input.value) ? '' : text.invalidChoice;
+  input.setCustomValidity(message);
+  return !message;
+}
 function syncSchedulePicker() {
   updateLinePicker($('#schedule-line-picker'), state.draft, state.scheduleApplyLines, {
     t,
@@ -1461,19 +2063,20 @@ function syncSchedulePicker() {
 }
 function structureMarkup() {
   const draft = state.draft;
+  const context = { language: state.language, esc, icon };
   return `<div class="settings-section-heading"><div><h2>${esc(t('catalogsTitle'))}</h2><p>${esc(t('catalogsDesc'))}</p></div></div>
-    <div class="catalog-grid">${['lines', 'models', 'jobs', 'stations']
+    <div class="catalog-grid">${['lines', 'jobs']
       .map(
         (name) => `<section class="panel catalog-card">
-      <div class="panel-heading"><h3>${esc(t(name))}</h3><span class="count-badge">${draft[name].length}</span></div>
-      <div class="catalog-items">${listOrder(
-        draft[name].map((value, index) => ({ value, index })),
-        state.language,
-        (item) => item.value,
-        name,
-      )
+      <div class="panel-heading"><h3>${esc(t(name))}</h3><span class="count-badge">${draft[name].length}</span></div><div class="list-sort-controls">${['asc', 'desc'].map((direction) => `<button type="button" class="button" data-action="sort-catalog" data-catalog="${name}" data-direction="${direction}">${esc(t(direction === 'asc' ? 'sortNameAscending' : 'sortNameDescending'))}</button>`).join('')}</div><p class="form-hint">${esc(t('catalogOrderHint'))}</p>
+      <div class="catalog-items">${draft[name]
+        .map((value, index) => ({ value, index }))
         .map(
-          ({ value, index }) => `<div class="catalog-item">
+          ({
+            value,
+            index,
+          }) => `<div class="catalog-item" data-catalog-order="${name}" data-catalog-value="${esc(value)}">
+        <button type="button" draggable="true" data-catalog-drag="${name}" data-catalog-value="${esc(value)}" aria-label="${esc(t('catalogDrag') + ' ' + value)}">⠿</button>
         <input maxlength="60" data-catalog-name="${name}" data-index="${index}" value="${esc(value)}" aria-label="${esc(t('rename'))} ${esc(value)}">
         <button class="icon-button" data-action="remove-catalog" data-catalog="${name}" data-index="${index}" aria-label="${esc(t('remove'))} ${esc(value)}">${icon('close')}</button>
       </div>`,
@@ -1487,7 +2090,7 @@ function structureMarkup() {
       )
       .join(
         '',
-      )}</div>${lineModelsMarkup({ draft, esc, icon, language: state.language, selectedLine: state.unitFilterLine, addLine: state.unitAdd.line, addModel: state.unitAdd.model })}`;
+      )}${stationListMarkup(draft, { ...context, order: state.apiStationOrder })}${['output', 'detail'].map((kind) => sourceKeywordsMarkup(draft, kind, context)).join('')}</div>`;
 }
 // Editing an inherited line creates its own copy on first change; selecting a
 // line alone never mutates the shared template or another line's draft.
@@ -1525,12 +2128,7 @@ function scheduleMarkup() {
     <section class="panel schedule-template-tools">
       <label>${esc(t('savedScheduleTemplates'))}<select id="schedule-template-select">
         <option value="default">${esc(t('scheduleTemplate'))}</option>
-        ${listOrder(
-          state.draft.scheduleTemplates || [],
-          state.language,
-          (template) => template.name,
-          'templates',
-        )
+        ${listOrder(state.draft.scheduleTemplates || [])
           .map(
             (template) =>
               `<option value="${esc(template.id)}" ${template.id === state.scheduleTemplateId ? 'selected' : ''}>${esc(template.name)}</option>`,
@@ -1545,7 +2143,7 @@ function scheduleMarkup() {
     <section class="panel schedule-scope">
       <label>${esc(t('scheduleScope'))}<select id="schedule-line-select">
         <option value="">${esc(t('editSelectedTemplate'))}</option>
-        ${listOrder(state.draft.lines, state.language, undefined, 'lines')
+        ${listOrder(state.draft.lines)
           .map(
             (line) =>
               `<option value="${esc(line)}" ${state.scheduleLine === line ? 'selected' : ''}>${esc(line)}</option>`,
@@ -1556,6 +2154,7 @@ function scheduleMarkup() {
       ${state.scheduleLine ? `<div><button class="button" data-action="copy-schedule-template">${esc(t('copyScheduleTemplate'))}</button><button class="button" data-action="inherit-schedule" ${custom ? '' : 'disabled'}>${esc(t('inheritSchedule'))}</button></div>` : ''}
     </section>
     ${schedulePreview(state.draft, schedules, state.scheduleLine, { t, esc, previewKey: state.schedulePreviewKey })}
+    <div class="schedule-legend"><span class="schedule-legend-production">${esc(t('production'))}</span><span class="schedule-legend-break">${esc(t('break'))}</span></div>
     <div class="schedule-grid">${['day', 'night']
       .map(
         (shift) => `<section class="panel schedule-card">
@@ -1565,7 +2164,7 @@ function scheduleMarkup() {
           (
             slot,
             index,
-          ) => `<div class="schedule-item ${slot.kind === 'break' ? 'is-break' : ''}">
+          ) => `<div class="schedule-item ${slot.kind === 'break' ? 'is-break' : 'is-production'}">
         <div class="schedule-item-top">
           <select data-time-field="kind" data-shift-key="${shift}" data-index="${index}" aria-label="${esc(t('type'))}">
             <option value="production" ${slot.kind === 'production' ? 'selected' : ''}>${esc(t('production'))}</option>
@@ -1587,6 +2186,7 @@ function scheduleMarkup() {
           <span>→</span>
           <label>${esc(t('end'))}<input type="time" value="${esc(slot.end)}" data-time-field="end" data-shift-key="${shift}" data-index="${index}" required></label>
         </div>
+        ${slot.kind === 'break' ? `<label class="break-target-option"><input type="checkbox" data-time-field="includeTarget" data-shift-key="${shift}" data-index="${index}" ${slot.includeTarget === true ? 'checked' : ''}><span>${esc(t('breakIncludeTarget'))}</span></label><p class="break-target-hint">${esc(t('breakIncludeTargetHelp'))}</p>` : ''}
       </div>`,
         )
         .join('')}</div>
@@ -1601,8 +2201,9 @@ function scheduleMarkup() {
       !state.scheduleLine
         ? `<fieldset class="panel schedule-apply"><legend>${esc(t('applyTemplateLines'))}</legend>
       ${linePickerMarkup(state.draft, state.scheduleApplyLines, { t, esc, language: state.language })}
-      <div class="schedule-apply-actions"><button class="button" data-action="apply-schedule-template" ${state.scheduleApplyLines.length ? '' : 'disabled'}>${esc(t('applySelectedTemplate', { count: state.scheduleApplyLines.length }))}</button><button class="button primary" data-save-settings data-action="save-schedule-settings">${esc(t('saveSettings'))}</button><span class="schedule-save-state" data-schedule-save-state role="status"></span></div>
+      <div class="schedule-apply-actions"><button class="button" data-action="apply-schedule-template" ${state.scheduleApplyLines.length ? '' : 'disabled'}>${esc(t('applySelectedTemplate', { count: state.scheduleApplyLines.length }))}</button></div>
       <p class="form-hint">${esc(t('templateApplyHint'))}</p>
+      <div class="schedule-save-actions"><button class="button primary" data-save-settings data-action="save-schedule-settings">${esc(t('saveSettings'))}</button><span class="schedule-save-state" data-schedule-save-state role="status"></span></div>
     </fieldset>`
         : ''
     }
@@ -1611,8 +2212,6 @@ function scheduleMarkup() {
 function appearanceMarkup() {
   return `<div class="settings-section-heading"><div><h2>${esc(t('appearanceTitle'))}</h2><p>${esc(t('appearanceDesc'))}</p></div></div><section class="panel appearance-card"><h3>${esc(t('defaultTheme'))}</h3><div class="theme-options">${listOrder(
     themes,
-    state.language,
-    (theme) => t(theme),
   )
     .map(
       (theme) =>
@@ -1635,7 +2234,7 @@ function renameCatalog(catalog, index, value) {
     return false;
   }
   if (!renameCatalogItem(state.draft, catalog, old, name)) return false;
-  const field = { lines: 'line', models: 'model', jobs: 'job', stations: 'station' }[catalog];
+  const field = { lines: 'line', models: 'model', jobs: 'job' }[catalog];
   for (const pair of state.mappingBatch) if (pair[field] === old) pair[field] = name;
   if (catalog === 'jobs' && state.personJob === old) state.personJob = name;
   if (['jobs', 'lines', 'models'].includes(catalog)) {
@@ -1650,13 +2249,15 @@ function renameCatalog(catalog, index, value) {
           model: catalog === 'models' && model === old ? name : model,
         };
         return [
-          JSON.stringify([productionKey(unit), role]),
+          JSON.stringify([
+            model === undefined ? JSON.stringify([unit.line]) : productionKey(unit),
+            role,
+          ]),
           { ...choice, job: catalog === 'jobs' && choice.job === old ? name : choice.job },
         ];
       }),
     );
   }
-  if (state.unitAdd[field] === old) state.unitAdd[field] = name;
   if (state.schedulePreviewKey && ['lines', 'models'].includes(catalog)) {
     const [line, model] = JSON.parse(state.schedulePreviewKey);
     state.schedulePreviewKey = productionKey({
@@ -1664,16 +2265,13 @@ function renameCatalog(catalog, index, value) {
       model: catalog === 'models' && model === old ? name : model,
     });
   }
-  if (catalog === 'models' && state.mappingModel === old) state.mappingModel = name;
-  if (catalog === 'models' && state.staffingModel === old) state.staffingModel = name;
   if (catalog === 'lines') {
     state.scheduleApplyLines = state.scheduleApplyLines.map((line) =>
       line === old ? name : line,
     );
     if (state.scheduleLine === old) state.scheduleLine = name;
     if (state.mappingLine === old) state.mappingLine = name;
-    if (state.targetLine === old) state.targetLine = name;
-    if (state.unitFilterLine === old) state.unitFilterLine = name;
+    if (state.targetSourceLine === old) state.targetSourceLine = name;
     if (state.staffingLine === old) state.staffingLine = name;
   }
   return true;
@@ -1687,10 +2285,35 @@ $('#settings-body').addEventListener('input', (event) => {
   if (settingsSaving || !canManage() || !state.draft) return;
   // Capture text/target edits immediately so leaving or saving while focused is safe.
   const data = event.target.dataset;
+  if (data.mappingLineFilter !== undefined) {
+    validateLineField(event.target);
+    updateSettingsSaveState();
+    return;
+  }
   if (data.issueLabel !== undefined) {
     state.draft.issuePresets = structuredClone(issuePresets(state.draft));
     const item = state.draft.issuePresets[Number(data.issueIndex)];
     item.label = event.target.value;
+    item.labels = { en: item.label };
+    updateSettingsSaveState();
+    return;
+  }
+  if (data.lineDailyTarget !== undefined && state.draft.lines.includes(data.lineDailyTarget)) {
+    state.draft.lineTargetOverrides ||= {};
+    Object.defineProperty(state.draft.lineTargetOverrides, data.lineDailyTarget, {
+      value: event.target.value.trim() === '' ? null : Number(event.target.value),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+    const preview = $('[data-line-target-preview]');
+    if (preview)
+      preview.innerHTML = lineTargetPreview(
+        state.draft,
+        data.lineDailyTarget,
+        state.language,
+        esc,
+      );
     updateSettingsSaveState();
     return;
   }
@@ -1704,40 +2327,70 @@ $('#settings-body').addEventListener('change', async (e) => {
   if (settingsSaving || !canManage() || !state.draft) return;
   const el = e.target,
     d = el.dataset;
-  if (d.issueEnabled !== undefined) {
-    state.draft.issuePresets = structuredClone(issuePresets(state.draft));
-    state.draft.issuePresets[Number(d.issueEnabled)].active = el.checked;
+  if (d.lineDailyTarget !== undefined) {
     updateSettingsSaveState();
     return;
   }
-  if (d.unitAddLine !== undefined || d.unitAddModel !== undefined) {
-    const unit = {
-      line: $('[data-unit-add-line]').value,
-      model: $('[data-unit-add-model]').value,
-    };
-    state.unitAdd = unit;
-    const duplicate = !!unit.line && !!unit.model && !!unitFor(state.draft, unit);
-    $('[data-action="add-unit"]').disabled = !unit.line || !unit.model || duplicate;
-    $('[data-unit-add-status]').textContent = duplicate ? t('combinationExists') : '';
+  if (d.lineOutputIds !== undefined) {
+    // Output stations add up; none checked leaves the line unconfigured.
+    const ids = [
+      ...el
+        .closest('[data-line-output-menu]')
+        .querySelectorAll('[data-line-output-ids]:checked'),
+    ].map((input) => input.value);
+    if (setLineOutputStations(state.draft, state.mappingLine, ids)) {
+      const template = document.createElement('template');
+      template.innerHTML = lineConfigurationMarkup({
+        draft: state.draft,
+        esc,
+        language: state.language,
+        selectedLine: state.mappingLine,
+        draftDirty: true,
+      });
+      // Update the summary, source state and station badges; keep the menu open.
+      for (const selector of ['[data-line-output-summary]', '[data-line-output-state]'])
+        $(selector).textContent = template.content.querySelector(selector)?.textContent || '';
+      $('.line-group-section').replaceWith(
+        template.content.querySelector('.line-group-section'),
+      );
+      updateSettingsSaveState();
+    }
     return;
   }
-  if (d.unitFilterLine !== undefined) {
-    state.unitFilterLine = el.value;
-    renderSettings();
-    $('[data-unit-filter-line]').focus();
+  if (d.issueUpload !== undefined && state.draft && canManage() && !settingsSaving) {
+    if (!el.files.length) return;
+    const row = el.closest('[data-issue-preset-index]');
+    const draft = state.draft,
+      site = workspaceIdentity,
+      id = row.dataset.issueId;
+    const message = row.querySelector('[data-issue-image-message]');
+    el.disabled = true;
+    issueUploads++;
+    updateSettingsSaveState();
+    try {
+      const image = await prepareIssueImage(el.files[0]);
+      if (state.draft !== draft || workspaceIdentity !== site) return;
+      draft.issuePresets = structuredClone(issuePresets(draft));
+      const item = draft.issuePresets.find((item) => item.id === id);
+      if (!item) return;
+      item.image = image;
+      row.querySelector('[data-issue-preview]').innerHTML = issueIconMarkup(item, esc, icon);
+      message.textContent = '';
+      updateSettingsSaveState();
+    } catch {
+      message.textContent = t('errIssueImage');
+    } finally {
+      el.disabled = false;
+      el.value = '';
+      issueUploads--;
+      updateSettingsSaveState();
+    }
     return;
   }
-  if (d.staffingLineFilter !== undefined || d.staffingModelFilter !== undefined) {
-    if (d.staffingLineFilter !== undefined) {
-      state.staffingLine = el.value;
-      state.staffingModel = '';
-    } else state.staffingModel = el.value;
+  if (d.staffingLineFilter !== undefined) {
+    state.staffingLine = el.value;
     renderSettings();
-    $(
-      d.staffingLineFilter !== undefined
-        ? '[data-staffing-line-filter]'
-        : '[data-staffing-model-filter]',
-    ).focus();
+    $('[data-staffing-line-filter]').focus();
     return;
   }
   if (d.staffJob !== undefined || d.staffPerson !== undefined) {
@@ -1747,7 +2400,7 @@ $('#settings-body').addEventListener('change', async (e) => {
       const [line, model] = JSON.parse(field.dataset.staffUnit);
       field.querySelector('.staff-person-picker').innerHTML = staffPickerMarkup({
         draft: state.draft,
-        unit: { line, model },
+        unit: model === undefined ? { line } : { line, model },
         field: field.dataset.staffRole,
         job,
         esc,
@@ -1764,27 +2417,17 @@ $('#settings-body').addEventListener('change', async (e) => {
     updateStaffSelection(field);
     return;
   }
-  if (d.mappingModel !== undefined || d.mappingLineFilter !== undefined) {
-    if (d.mappingLineFilter !== undefined) {
-      state.mappingLine = el.value;
-      state.mappingModel = null;
-    } else state.mappingModel = el.value;
+  if (d.mappingLineFilter !== undefined) {
+    if (!validateLineField(el)) return;
+    selectConfigurationLine(el.value);
     renderSettings();
-    $(
-      d.mappingLineFilter !== undefined ? '[data-mapping-line-filter]' : '[data-mapping-model]',
-    )?.focus();
+    $('[data-mapping-line-filter]').focus();
     return;
   }
   if (d.personJobFilter !== undefined) {
     state.personJob = el.value;
     renderSettings();
     $('#person-job-filter').focus();
-    return;
-  }
-  if (d.targetLine !== undefined) {
-    state.targetLine = el.value;
-    renderSettings();
-    $('#target-line').focus();
     return;
   }
   if (d.batchField !== undefined) {
@@ -1794,6 +2437,7 @@ $('#settings-body').addEventListener('change', async (e) => {
     return;
   }
   if (handleWorkforceChange(state.draft, el)) {
+    if (d.mesTargetSource !== undefined) renderSettings();
     if (d.personField === 'job') {
       const person = state.draft.personnel[Number(d.personIndex)];
       // Follow an explicit move so a filtered directory cannot make the edited
@@ -1829,8 +2473,6 @@ $('#settings-body').addEventListener('change', async (e) => {
     state.draft.monitoring.unitOutputSources ||= {};
     state.draft.monitoring.unitOutputSources[d.unitOutputSource] =
       el.value === 'all' || el.value.startsWith('new-') ? el.value : Number(el.value);
-  } else if (el.id === 'page-rotate-seconds') {
-    state.draft.monitoring.pageRotateSeconds = Number(el.value);
   } else if (el.id === 'refresh-seconds') {
     state.draft.monitoring.refreshSeconds = Number(el.value);
   } else if (d.policy) {
@@ -1871,7 +2513,7 @@ $('#settings-body').addEventListener('change', async (e) => {
     renderSettings();
     return;
   } else if (d.scheduleApplyGroup !== undefined) {
-    const group = linePickerGroups(state.draft, state.language).find(
+    const group = linePickerGroups(state.draft).find(
       (group) => group.id === d.scheduleApplyGroup,
     );
     if (group)
@@ -1895,7 +2537,9 @@ $('#settings-body').addEventListener('change', async (e) => {
     renderSettings();
     return;
   } else if (d.timeField) {
-    scheduleDraft(true)[d.shiftKey][Number(d.index)][d.timeField] = el.value;
+    const slot = scheduleDraft(true)[d.shiftKey][Number(d.index)];
+    slot[d.timeField] = d.timeField === 'includeTarget' ? el.checked : el.value;
+    if (d.timeField === 'kind') delete slot.includeTarget;
     renderSettings();
   } else if (d.moveShift) {
     const schedules = scheduleDraft(true);
@@ -1908,72 +2552,37 @@ $('#settings-body').addEventListener('change', async (e) => {
   $('#settings-error').hidden = true;
 });
 $('#settings-body').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.id.startsWith('new-')) {
+  if (e.key === 'Enter' && e.target.id.startsWith('new-keyword-')) {
+    e.preventDefault();
+    $(`[data-action="add-source-keyword"][data-kind="${e.target.id.slice(12)}"]`).click();
+  } else if (e.key === 'Enter' && e.target.id.startsWith('new-')) {
     e.preventDefault();
     $(`[data-action="add-catalog"][data-catalog="${e.target.id.slice(4)}"]`).click();
   }
 });
-let mappingDrag = null;
-function clearMappingDrag() {
-  mappingDrag = null;
-  $$('.mapping-drop-before, .mapping-drop-after, .mapping-dragging').forEach((row) => {
-    row.classList.remove('mapping-drop-before', 'mapping-drop-after', 'mapping-dragging');
-  });
-}
-function finishMappingMove(source, target, after) {
-  const result = reorderMapping(state.draft, source, target, after);
-  clearMappingDrag();
-  if (!result.ok) return showSettingsError({ code: result.code });
-  renderSettings();
-  const handle = [...$('#settings-body').querySelectorAll('[data-mapping-drag]')].find(
-    (button) => button.dataset.mappingDrag === String(source),
-  );
-  handle?.focus({ preventScroll: true });
-  handle?.scrollIntoView({ block: 'nearest' });
-  if (result.changed) toast(t('mappingOrderChanged'));
-}
+let catalogDrag = null;
 $('#settings-body').addEventListener('dragstart', (event) => {
-  const handle = event.target.closest('[data-mapping-drag]');
-  if (!handle || !canManage() || settingsSaving) return;
-  const source = state.draft.rows.find((row) => String(row.id) === handle.dataset.mappingDrag);
-  if (!source || !event.dataTransfer) return;
-  mappingDrag = { id: source.id, unit: productionKey(source) };
+  const handle = event.target.closest('[data-catalog-drag]');
+  if (!handle || !event.dataTransfer || settingsSaving || !canManage()) return;
+  catalogDrag = { list: handle.dataset.catalogDrag, value: handle.dataset.catalogValue };
   event.dataTransfer.effectAllowed = 'move';
-  event.dataTransfer.setData('text/plain', String(source.id));
-  handle.closest('[data-configured-mapping]').classList.add('mapping-dragging');
+  event.dataTransfer.setData('text/plain', catalogDrag.value);
 });
 $('#settings-body').addEventListener('dragover', (event) => {
-  const element = event.target.closest('[data-configured-mapping]');
-  if (!mappingDrag || !element || settingsSaving) return;
-  const target = state.draft.rows.find(
-    (row) => String(row.id) === element.dataset.configuredMapping,
-  );
-  if (!target || target.id === mappingDrag.id || productionKey(target) !== mappingDrag.unit)
-    return;
-  event.preventDefault();
-  event.dataTransfer.dropEffect = 'move';
-  $$('.mapping-drop-before, .mapping-drop-after').forEach((row) =>
-    row.classList.remove('mapping-drop-before', 'mapping-drop-after'),
-  );
-  const bounds = element.getBoundingClientRect();
-  element.classList.add(
-    event.clientY < bounds.top + bounds.height / 2
-      ? 'mapping-drop-before'
-      : 'mapping-drop-after',
-  );
+  const row = event.target.closest('[data-catalog-order]');
+  if (catalogDrag && row?.dataset.catalogOrder === catalogDrag.list) event.preventDefault();
 });
 $('#settings-body').addEventListener('drop', (event) => {
-  const element = event.target.closest('[data-configured-mapping]');
-  if (!mappingDrag || !element || !canManage() || settingsSaving) return clearMappingDrag();
+  const row = event.target.closest('[data-catalog-order]');
+  if (!catalogDrag || row?.dataset.catalogOrder !== catalogDrag.list) return;
   event.preventDefault();
-  const target = state.draft.rows.find(
-    (row) => String(row.id) === element.dataset.configuredMapping,
-  );
-  if (!target || productionKey(target) !== mappingDrag.unit) return clearMappingDrag();
-  const bounds = element.getBoundingClientRect();
-  finishMappingMove(mappingDrag.id, target.id, event.clientY >= bounds.top + bounds.height / 2);
+  moveCatalogItem(state.draft[catalogDrag.list], catalogDrag.value, row.dataset.catalogValue);
+  catalogDrag = null;
+  renderSettings();
 });
-$('#settings-body').addEventListener('dragend', clearMappingDrag);
+$('#settings-body').addEventListener('dragend', () => {
+  catalogDrag = null;
+});
 $('#settings-body').addEventListener('click', async (e) => {
   const issueButton = e.target.closest('[data-issue-action]');
   if (issueButton && state.draft && canManage() && !settingsSaving) {
@@ -2004,6 +2613,22 @@ $('#settings-body').addEventListener('click', async (e) => {
   const { action, catalog, index, shiftKey, kind, themeName } = b.dataset,
     i = Number(index),
     draft = state.draft;
+  if (action === 'sort-catalog') {
+    draft[catalog] = sortByName(draft[catalog], state.language, b.dataset.direction);
+    renderSettings();
+    return;
+  }
+  if (action === 'sort-api-stations') {
+    state.apiStationOrder = b.dataset.direction;
+    renderSettings();
+    return;
+  }
+  if (action === 'configuration-people' || action === 'configuration-roster') {
+    state.staffingLine = state.mappingLine;
+    state.personJob = '';
+    openSettingsStep(action === 'configuration-people' ? 'staffing' : 'personnel');
+    return;
+  }
   if (action === 'save-schedule-settings') return saveSettings();
   if (action === 'add-schedule-template' || action === 'rename-schedule-template') {
     const name = $('#schedule-template-name').value.trim();
@@ -2057,9 +2682,6 @@ $('#settings-body').addEventListener('click', async (e) => {
   if (action === 'apply-schedule-template') {
     const lines = listOrder(
       state.scheduleApplyLines.filter((line) => draft.lines.includes(line)),
-      state.language,
-      undefined,
-      'lines',
     );
     if (
       lines.length &&
@@ -2096,39 +2718,18 @@ $('#settings-body').addEventListener('click', async (e) => {
     renderSettings();
     return;
   }
-  if (action === 'add-unit') {
-    const line = $('[data-unit-add-line]').value,
-      model = $('[data-unit-add-model]').value;
-    if (unitFor(draft, { line, model })) return toast(t('combinationExists'));
-    if (!setProductionUnit(draft, line, model, true)) return;
-    state.unitFilterLine = line;
-    state.unitAdd = { line, model: '' };
-    renderSettings();
-    return;
-  }
-  if (action === 'remove-unit' || action === 'unit-owner') {
-    const [line, model] = JSON.parse(b.dataset.unitKey),
-      unit = { line, model };
-    if (action === 'unit-owner') {
-      state.staffingLine = line;
-      state.staffingModel = model;
-      openSettingsStep('staffing');
-      const owner = $('[data-staff-role="owners"]');
-      owner?.scrollIntoView({ block: 'center' });
-      owner?.querySelector('select')?.focus();
-      return;
-    }
-    const count = draft.rows.filter(
-      (row) => row.active && productionKey(row) === productionKey(unit),
-    ).length;
-    if (
-      !(await confirmAction('retireUnitTitle', 'retireUnitDesc', 'confirm', 'continueEditing', {
-        name: productionLabel(unit),
-        count,
-      }))
-    )
-      return;
-    setProductionUnit(draft, line, model, false);
+  if (action === 'resolve-line-staffing') {
+    const line = b.dataset.staffLine;
+    if (!draft.lines.includes(line)) return;
+    const profile = lineStaffingProfiles(draft, line)[Number(b.dataset.staffProfile)];
+    if (!profile) return;
+    draft.lineStaffingOverrides ||= {};
+    Object.defineProperty(draft.lineStaffingOverrides, line, {
+      value: structuredClone(profile),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
     renderSettings();
     return;
   }
@@ -2154,14 +2755,20 @@ $('#settings-body').addEventListener('click', async (e) => {
     const changed = adding
       ? addStaffAssignments(
           draft,
-          { line, model },
+          model === undefined ? { line } : { line, model },
           role,
           field.querySelector('[data-staff-job]').value,
           [...field.querySelectorAll('[data-staff-person]:checked')].map(
             (input) => input.value,
           ),
         )
-      : changeStaffAssignment(draft, { line, model }, role, b.dataset.personId, false);
+      : changeStaffAssignment(
+          draft,
+          model === undefined ? { line } : { line, model },
+          role,
+          b.dataset.personId,
+          false,
+        );
     if (changed) {
       const key = JSON.stringify([field.dataset.staffUnit, role]);
       if (adding && state.staffChoices[key]) state.staffChoices[key].people = [];
@@ -2195,7 +2802,14 @@ $('#settings-body').addEventListener('click', async (e) => {
       enabled: true,
     });
   else if (action === 'remove-alert') draft.monitoring.rules.splice(i, 1);
-  else if (action === 'add-catalog') {
+  else if (action === 'add-source-keyword') {
+    const input = $(`#new-keyword-${kind}`);
+    const error = addSourceKeyword(draft, kind, input.value);
+    if (error === 'empty') return input.focus();
+    if (error) return toast(sourceKeywordError(state.language, error));
+  } else if (action === 'remove-source-keyword') {
+    if (!removeSourceKeyword(draft, kind, i)) return;
+  } else if (action === 'add-catalog') {
     const value = $(`#new-${catalog}`).value.trim();
     if (
       !value ||
@@ -2218,38 +2832,6 @@ $('#settings-body').addEventListener('click', async (e) => {
       return;
     removeCatalogItem(draft, catalog, removed);
     if (!draft.lines.includes(state.mappingLine)) state.mappingLine = null;
-    if (catalog === 'models' && state.mappingModel === removed) state.mappingModel = '';
-  } else if (action === 'add-batch-mappings') {
-    const result = addBatchMappings(
-      draft,
-      [state.mappingLine],
-      state.mappingBatch,
-      undefined,
-      state.mappingModel,
-    );
-    if (!result.ok) return showSettingsError({ code: result.code });
-    state.mappingBatch = [{ job: '', station: '' }];
-    renderSettings();
-    toast(t('batchMappingsAdded', { count: result.added, skipped: result.skipped }));
-    return;
-  } else if (action === 'mapping-up' || action === 'mapping-down') {
-    const row = draft.rows[i];
-    const rows = [...$('#settings-body').querySelectorAll('[data-configured-mapping]')];
-    const index = rows.findIndex(
-      (element) => element.dataset.configuredMapping === String(row.id),
-    );
-    const target = rows[index + (action === 'mapping-up' ? -1 : 1)];
-    if (target) {
-      const mapping = draft.rows.find(
-        (item) => String(item.id) === target.dataset.configuredMapping,
-      );
-      finishMappingMove(row.id, mapping.id, action === 'mapping-down');
-    }
-    return;
-  } else if (action === 'remove-mapping') {
-    const result = removeMapping(draft, i);
-    if (!result.ok) return showSettingsError({ code: result.code });
-    toast(t('mappingDeleted'));
   } else if (action === 'remove-slot') scheduleDraft(true)[shiftKey].splice(i, 1);
   else if (action === 'slot-up' || action === 'slot-down') {
     const items = scheduleDraft(true)[shiftKey],
@@ -2276,6 +2858,7 @@ $('#settings-body').addEventListener('click', async (e) => {
   }
   renderSettings();
   $('#settings-error').hidden = true;
+  if (action === 'add-source-keyword') $(`#new-keyword-${kind}`)?.focus();
 });
 $$('[data-settings-tab]').forEach(
   (b) =>
@@ -2300,20 +2883,47 @@ $('.settings-tabs').addEventListener('keydown', (event) => {
   tabs[next].focus();
 });
 async function saveSettings() {
-  if (personalOrder.busy) return toast(t('orderSaving'));
   if (!canManage() || settingsSaving || !state.draft) return;
+  const invalid = $$('[data-mapping-line-filter], [data-line-daily-target]').find(
+    (input) => !input.validity.valid,
+  );
+  if (invalid) {
+    invalid.reportValidity();
+    updateSettingsSaveState();
+    return toast(t('errPendingLineStation'));
+  }
   settingsSaving = true;
+  settingsFailure = '';
+  let confirmed = false;
   $('#settings-body').inert = true;
   updateSettingsSaveState();
   renderSetupProgress();
   $('#settings-error').hidden = true;
   try {
-    const next = await api('/api/config', {
-      method: 'PUT',
-      body: JSON.stringify(state.draft),
-    });
+    const baseline = JSON.parse(settingsSnapshot);
+    let next;
+    // Send the draft against the settings it started from. Only a version
+    // conflict (MES discovery or another editor) fetches fresh settings and
+    // merges the edits; genuine overlaps keep the draft. The reply is the
+    // committed settings, so no read-back is needed.
+    let latest = baseline;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const payload = attempt
+        ? mergeConfigurationChanges(baseline, state.draft, latest)
+        : state.draft;
+      try {
+        next = await api('/api/config', {
+          method: 'PUT',
+          body: JSON.stringify(configurationSavePayload(payload)),
+        });
+        break;
+      } catch (error) {
+        if (error.code !== 'errConfigConflict' || attempt === 2) throw error;
+        latest = await api('/api/config');
+      }
+    }
+    confirmed = true;
     state.config = next;
-    await personalOrder.load();
     state.draft = structuredClone(next);
     settingsSnapshot = JSON.stringify(state.draft);
     localDraftSnapshot = '';
@@ -2325,6 +2935,13 @@ async function saveSettings() {
     await loadRecords();
     toast(t('settingsSaved'));
   } catch (error) {
+    settingsFailure = confirmed ? 'settingsRelatedRefreshFailed' : 'settingsSaveFailed';
+    if (!confirmed) {
+      const serialized = JSON.stringify({ draft: state.draft, baseline: settingsSnapshot });
+      stored(settingsDraftKey(), serialized);
+      if (stored(settingsDraftKey()) === serialized)
+        localDraftSnapshot = JSON.stringify(state.draft);
+    }
     showSettingsError(error);
   } finally {
     settingsSaving = false;
@@ -2337,7 +2954,6 @@ $$('[data-save-settings]').forEach((button) => {
   button.onclick = saveSettings;
 });
 $('#reload-settings').onclick = async () => {
-  if (personalOrder.busy) return toast(t('orderSaving'));
   if (!canManage() || settingsSaving || !state.draft) return;
   if (
     settingsDirty() &&
@@ -2345,6 +2961,7 @@ $('#reload-settings').onclick = async () => {
   )
     return;
   settingsSaving = true;
+  settingsFailure = '';
   $('#settings-body').inert = true;
   updateSettingsSaveState();
   try {
@@ -2352,7 +2969,6 @@ $('#reload-settings').onclick = async () => {
     // must not be able to bring removed jobs/people back into shared settings.
     const latest = await api('/api/config');
     state.config = latest;
-    await personalOrder.load();
     stored(settingsDraftKey(), null);
     beginSettingsDraft();
     renderSettings();
@@ -2360,6 +2976,7 @@ $('#reload-settings').onclick = async () => {
     populateLineFilters();
     await loadRecords();
   } catch (error) {
+    settingsFailure = 'settingsReloadFailed';
     showSettingsError(error);
   } finally {
     settingsSaving = false;
@@ -2387,10 +3004,6 @@ $$('[data-view]').forEach(
     (b.onclick = async (event) => {
       if (!followPageLink(event)) return;
       const drawer = overlayNavigation();
-      if (b.dataset.view === 'details') {
-        state.line = '';
-        populateLineFilters();
-      }
       const moved = await setView(b.dataset.view, {
         tab: b.dataset.view === 'settings' ? 'structure' : undefined,
       });
@@ -2455,32 +3068,16 @@ $$('[data-open-settings]').forEach(
 $('#collapse-sidebar').onclick = toggleNavigation;
 $('#language-select').onchange = () => applyLanguage($('#language-select').value, true);
 $('#theme-select').onchange = () => applyTheme($('#theme-select').value, true);
-$('#records-body').onclick = async (e) => {
-  const b = e.target.closest('[data-edit]');
-  if (b) {
-    const selected = allSlots().find((slot) => slot.id === state.slotId);
-    if (reportScope() === 'all' && selected?.shift) state.shift = selected.shift;
-    await setView('entry');
-    entryController?.openRow?.(Number(b.dataset.edit));
-    window.scrollTo({ top: 0 });
-  }
-};
 $('#report-date').onchange = async () => {
   if (!$('#report-date').value) {
     $('#report-date').value = state.date;
     return;
-  }
-  if (!(await overviewEditor.guard()) || !(await entryController?.canLeave())) {
-    $('#report-date').value = state.date;
-    return toast(t('resolveEntryChanges'));
   }
   state.date = $('#report-date').value;
   state.page = 1;
   loadRecords();
 };
 $('#today').onclick = async () => {
-  if (!(await overviewEditor.guard()) || !(await entryController?.canLeave()))
-    return toast(t('resolveEntryChanges'));
   state.date = today();
   $('#report-date').value = state.date;
   state.page = 1;
@@ -2491,8 +3088,6 @@ $$('[data-report-scope]').forEach(
     (b.onclick = async () => {
       const scope = b.dataset.reportScope;
       if (reportScope() === scope) return;
-      if (!(await overviewEditor.guard()) || !(await entryController?.canLeave()))
-        return toast(t('resolveEntryChanges'));
       if (hasWholeDayScope()) state.overviewScope = scope;
       if (scope !== 'all') state.shift = scope;
       state.page = 1;
@@ -2505,17 +3100,10 @@ function selectDetailLine(value) {
   state.line = value;
   state.page = 1;
   populateLineFilters();
+  syncPageAddress();
   render();
 }
 $('#line-select').onchange = () => selectDetailLine($('#line-select').value);
-$('#detail-line').onchange = () => selectDetailLine($('#detail-line').value);
-$('#detail-group').onchange = () => {
-  state.detailGroupId = $('#detail-group').value;
-  state.line = '';
-  state.page = 1;
-  populateLineFilters();
-  render();
-};
 $('#status-select').onchange = () => {
   state.status = $('#status-select').value;
   state.page = 1;
@@ -2562,38 +3150,20 @@ $('#slot-tabs').onkeydown = (e) => {
 };
 $('#refresh').onclick = loadRecords;
 $('#group-tabs').onclick = (e) => {
-  if (overviewEditor.active) return toast(t('inlineBusy'));
   const button = e.target.closest('[data-group]');
   if (button) {
     state.groupId = button.dataset.group;
-    monitorPaging.signature = '';
     state.chartLine = '';
     renderChart();
   }
 };
-$('#monitor-status-filters').onclick = (event) => {
-  if (overviewEditor.active) return toast(t('inlineBusy'));
-  const button = event.target.closest('[data-alert-filter]');
-  if (!button) return;
-  state.alertFilter = button.dataset.alertFilter;
-  monitorPaging.signature = '';
-  renderChart();
-  $(`[data-alert-filter="${state.alertFilter}"]`)?.focus({ preventScroll: true });
-};
-document.addEventListener(
-  'click',
-  (event) => {
-    if (overviewEditor.active && event.target.closest('.personal-order-open')) {
-      event.preventDefault();
-      toast(t('inlineBusy'));
-    }
-  },
-  true,
-);
 $('#line-cards').onclick = async (e) => {
-  if (overviewEditor.handle(e, renderedMonitorLines())) return;
-  if (e.target.closest('[data-line-expand]') && !(await overviewEditor.guard())) return;
-  if (overviewEditor.active) return;
+  const refresh = e.target.closest('[data-line-refresh]');
+  if (refresh) {
+    e.preventDefault();
+    await requestLineRefresh(refresh.dataset.lineRefresh);
+    return;
+  }
   if (await handleMonitorAction(e, monitorContext())) {
     renderChart();
     return;
@@ -2601,15 +3171,15 @@ $('#line-cards').onclick = async (e) => {
   const button = e.target.closest('[data-monitor-line]');
   if (button) {
     if (document.body.classList.contains('fullscreen-board')) {
-      cancelMonitorPageMotion($('#line-cards'));
       showLineDetail($('#line-detail-dialog'), {
         ...monitorContext(),
+        api,
+        siteId: state.user?.site?.id,
         line: button.dataset.monitorLine,
         defaults: state.defaults,
       });
       return;
     }
-    state.detailGroupId = state.groupId;
     state.line = button.dataset.monitorLine;
     populateLineFilters();
     setView('details');
@@ -2617,50 +3187,73 @@ $('#line-cards').onclick = async (e) => {
   }
 };
 $('#chart-line').onchange = () => selectDetailLine($('#chart-line').value);
+// The countdown ticks every second; time-based monitoring states (current slot,
+// idle seconds) are recomputed every few seconds or when the view changes.
+// Data refreshes still render immediately through their own path.
+const monitorClock = { at: 0, view: '' };
 setInterval(() => {
+  updateRefreshCountdown();
   if (
-    state.user &&
-    state.config &&
-    ['overview', 'details'].includes(state.view) &&
-    !$('#login-dialog').open
-  ) {
-    const paused =
-      overviewEditor.active ||
-      personalOrder.busy ||
-      document.hidden ||
-      !!$('dialog[open]') ||
-      !!$('#line-cards .is-expanded') ||
-      document.body.classList.contains('navigation-open') ||
-      !!document.activeElement?.closest('#line-cards');
-    if (state.view === 'overview') monitorPaging.tick(Date.now() + state.serverOffset, paused);
-    renderMonitoring(monitorContext(), { chart: false });
-    updateCurrentInterval();
-  }
+    !state.user ||
+    !state.config ||
+    !['overview', 'details'].includes(state.view) ||
+    $('#login-dialog').open
+  )
+    return;
+  if (!monitorRecomputeDue(monitorClock, state.view, Date.now())) return;
+  renderMonitoring(monitorContext(), { chart: false });
 }, 1000);
-let refreshTimer, refreshPeriod;
+let refreshTimer,
+  refreshPeriod,
+  nextRefreshAt = 0;
+function updateRefreshCountdown() {
+  const node = $('#refresh-interval');
+  if (node)
+    node.textContent = t('refreshCountdown', {
+      seconds: Math.max(0, Math.ceil((nextRefreshAt - Date.now()) / 1000)),
+    });
+}
+function scheduleAutoRefresh() {
+  clearTimeout(refreshTimer);
+  nextRefreshAt = Date.now() + refreshPeriod * 1000;
+  updateRefreshCountdown();
+  refreshTimer = setTimeout(async () => {
+    try {
+      if (
+        state.user &&
+        ['overview', 'details'].includes(state.view) &&
+        !state.loading &&
+        !state.refreshing &&
+        !$('#login-dialog').open &&
+        document.visibilityState === 'visible'
+      )
+        await loadRecords(true);
+    } finally {
+      scheduleAutoRefresh();
+    }
+  }, refreshPeriod * 1000);
+}
 function configureAutoRefresh() {
   const seconds = state.config?.monitoring.refreshSeconds || 10;
-  if (refreshPeriod === seconds) return;
+  if (refreshPeriod === seconds) {
+    updateRefreshCountdown();
+    return;
+  }
   refreshPeriod = seconds;
-  clearInterval(refreshTimer);
-  refreshTimer = setInterval(() => {
-    if (
-      state.user &&
-      ['overview', 'details'].includes(state.view) &&
-      !state.loading &&
-      !$('#login-dialog').open &&
-      document.visibilityState === 'visible'
-    )
-      loadRecords(true);
-  }, seconds * 1000);
+  scheduleAutoRefresh();
 }
-$('#refresh-now').onclick = () => loadRecords(true);
 $('#export').onclick = async () => {
   const b = $('#export');
   b.disabled = true;
   try {
     const scope = reportScope();
-    const suffix = `${state.line ? `&line=${encodeURIComponent(state.line)}` : ''}${state.view === 'details' && state.detailGroupId ? `&group=${encodeURIComponent(state.detailGroupId)}` : ''}`;
+    // Details export their line; the overview exports the group it shows.
+    const suffix =
+      state.view === 'details'
+        ? `&line=${encodeURIComponent(state.line)}`
+        : state.groupId
+          ? `&group=${encodeURIComponent(state.groupId)}`
+          : '';
     const responses = await Promise.all(
       (scope === 'all' ? ['day', 'night'] : [scope]).map((shift) =>
         fetch(`/api/export?date=${state.date}&shift=${shift}&lang=${state.language}${suffix}`, {
@@ -2709,64 +3302,18 @@ document.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('beforeunload', (e) => {
-  if (
-    overviewEditor.active ||
-    personalOrder.busy ||
-    settingsNeedProtection() ||
-    entryController?.hasPendingChanges()
-  ) {
+  if (settingsNeedProtection()) {
     e.preventDefault();
     e.returnValue = '';
   }
 });
 
+installBulkChoices(document);
+
 document.addEventListener('click', (e) => {
   for (const picker of $$('.group-line-picker[open]'))
     if (!picker.contains(e.target)) picker.open = false;
 });
-function updateCurrentInterval() {
-  if (!state.config) return;
-  const scope = reportScope();
-  const unit =
-    state.view === 'details' &&
-    detailUnits().find((unit) => productionKey(unit) === state.line);
-  const lineConfig = unit
-    ? { ...state.config, schedules: schedulesForLine(state.config, unit.line) }
-    : state.config;
-  if (!unit && Object.keys(state.config.lineSchedules || {}).length) {
-    $('#current-interval').textContent = t('perLineSchedule');
-    return;
-  }
-  const currentShift =
-    scope === 'all'
-      ? ['day', 'night'].find((shift) =>
-          currentScheduleInterval(
-            lineConfig,
-            state.date,
-            shift,
-            Date.now() + state.serverOffset,
-          ),
-        ) || state.shift
-      : scope;
-  const slot = currentScheduleInterval(
-      lineConfig,
-      state.date,
-      currentShift,
-      Date.now() + state.serverOffset,
-    ),
-    text = slot
-      ? label(slot) + (slot.kind === 'break' ? ' / ' + t('break') : '')
-      : t(
-          monitoringPeriodState(
-            lineConfig,
-            state.date,
-            currentShift,
-            Date.now() + state.serverOffset,
-          ),
-        );
-  const el = $('#current-interval');
-  if (el) el.textContent = t('currentInterval') + ': ' + text;
-}
 function applyBoardDisplay() {
   const board = document.body.classList.contains('fullscreen-board');
   const { trend, share } = boardDisplay;
@@ -2775,21 +3322,57 @@ function applyBoardDisplay() {
     const checkbox = $(`[data-board-display="${key}"]`);
     if (checkbox) checkbox.checked = visible;
   }
-  $('.group-trend-panel').hidden = board && !trend;
-  $('.share-panel').hidden = board && !share;
-  $('.dashboard-top-charts').hidden = board && !trend && !share;
-  $('.dashboard-top-charts').classList.toggle('single-chart', board && trend !== share);
+  const rotationButton = $('#rotate-board');
+  rotationButton.dataset.i18n = boardDisplay.rotation === 90 ? 'boardRestore' : 'boardRotate';
+  rotationButton.textContent = t(rotationButton.dataset.i18n);
+  rotationButton.setAttribute('aria-pressed', String(boardDisplay.rotation === 90));
+  $('.group-trend-panel').hidden = !trend;
+  $('.share-panel').hidden = !share;
+  $('.dashboard-top-charts').hidden = !trend && !share;
+  $('.dashboard-top-charts').classList.toggle('single-chart', trend !== share);
   $('.dashboard-top-charts').dataset.chartMode =
     trend && share ? 'both' : trend ? 'trend' : share ? 'share' : 'none';
   document.body.classList.toggle('board-with-charts', board && (trend || share));
+  positionBoardDisplay();
 }
+function positionBoardDisplay() {
+  const panel = $('.board-display-panel');
+  if (!panel.matches(':popover-open')) return;
+  if (boardDisplay.rotation === 90) {
+    panel.style.left = '';
+    panel.style.top = '';
+    return;
+  }
+  const rect = $('.board-display-options > summary').getBoundingClientRect();
+  panel.style.left =
+    Math.max(
+      12,
+      Math.min(rect.right - panel.offsetWidth, innerWidth - panel.offsetWidth - 12),
+    ) + 'px';
+  panel.style.top =
+    Math.max(12, Math.min(rect.bottom + 8, innerHeight - panel.offsetHeight - 12)) + 'px';
+}
+$('.board-display-options').addEventListener('toggle', (event) => {
+  const panel = $('.board-display-panel');
+  if (event.target.open) {
+    if (!panel.matches(':popover-open')) panel.showPopover();
+    positionBoardDisplay();
+  } else if (panel.matches(':popover-open')) panel.hidePopover();
+});
+window.addEventListener('resize', positionBoardDisplay);
 function saveBoardDisplay() {
-  cancelMonitorPageMotion($('#line-cards'));
   const serialized = JSON.stringify(boardDisplay);
-  stored('bp-board-display', serialized);
-  if (stored('bp-board-display') !== serialized) toast(t('boardDisplayStorageFailed'));
+  if (state.user?.site) {
+    stored(boardDisplayKey(), serialized);
+    if (stored(boardDisplayKey()) !== serialized) toast(t('boardDisplayStorageFailed'));
+  }
   renderChart();
 }
+$('#rotate-board').onclick = () => {
+  boardDisplay.rotation = boardDisplay.rotation === 90 ? 0 : 90;
+  closeNavigation();
+  saveBoardDisplay();
+};
 $('.board-display-options').addEventListener('change', (event) => {
   const checkbox = event.target.closest('[data-board-display]');
   if (!checkbox) return;
@@ -2845,7 +3428,6 @@ const trendObserver = new ResizeObserver((entries) => {
 trendObserver.observe($('#group-trend'));
 trendObserver.observe($('#line-cards'));
 window.addEventListener('resize', () => {
-  cancelMonitorPageMotion($('#line-cards'));
   closeNavigation();
   if (
     state.config &&
@@ -2853,25 +3435,7 @@ window.addEventListener('resize', () => {
   )
     renderChart();
 });
-$('#board-pagination').onclick = (e) => {
-  if (overviewEditor.active) return toast(t('inlineBusy'));
-  const now = Date.now() + state.serverOffset;
-  if (e.target.closest('[data-board-rotation]')) {
-    monitorPaging.togglePause(now);
-    renderMonitoring(monitorContext(), { chart: false });
-    return;
-  }
-  const button = e.target.closest('[data-board-page]');
-  if (button) {
-    monitorPaging.select(Number(button.dataset.boardPage), now);
-    renderMonitoring(monitorContext(), { chart: false });
-    if (!document.body.classList.contains('fullscreen-board'))
-      $('#line-cards').scrollIntoView({ block: 'nearest' });
-  }
-};
-
 async function leaveFullscreen() {
-  cancelMonitorPageMotion($('#line-cards'));
   document.body.classList.remove('fullscreen-board');
   closeNavigation();
   hideTrendTooltip();
@@ -2884,7 +3448,6 @@ async function leaveFullscreen() {
 }
 $('#enter-fullscreen').onclick = () => {
   // Release any ordinary-mode height animation before measuring full capacity.
-  cancelMonitorPageMotion($('#line-cards'));
   document.body.classList.add('fullscreen-board');
   closeNavigation();
   renderChart();
@@ -2897,7 +3460,6 @@ $('#exit-fullscreen').onclick = leaveFullscreen;
 $('#back-overview').onclick = () => setView('overview');
 document.addEventListener('fullscreenchange', () => {
   if (!document.fullscreenElement) {
-    cancelMonitorPageMotion($('#line-cards'));
     document.body.classList.remove('fullscreen-board');
     closeNavigation();
     if (state.config) renderChart();
@@ -2944,55 +3506,6 @@ document.addEventListener('focusin', (e) => {
 document.addEventListener('focusout', hideTrendTooltip);
 window.addEventListener('scroll', hideTrendTooltip, true);
 
-entryController = createEntryController({
-  mount: $('#entry-content'),
-  api,
-  getContext: () => ({
-    config: state.config,
-    records: state.records,
-    defaults: state.defaults,
-    rowVersions: state.rowVersions,
-    date: state.date,
-    shift: state.shift,
-    loading: state.loading,
-    language: state.language,
-    canManage: canManage(),
-    siteId: state.user?.site?.id,
-    siteVersion: state.user?.siteVersion,
-    permissions: state.user?.permissions,
-  }),
-  onSaved: (saved, meta) => {
-    if (meta?.key && !meta.key.startsWith(state.date + '|' + state.shift + '|')) return;
-    state.records.set(saved.rowId, saved);
-    state.rowVersions[saved.rowId] = saved.version;
-    if (saved.activity) state.activity[saved.rowId] = saved.activity;
-    state.lastTime = Date.now();
-    updateConnection();
-  },
-  onImported: () => loadRecords(true),
-  onNavigate: async ({ date, shift }) => {
-    if (state.date === date && state.shift === shift) return;
-    state.date = date;
-    state.shift = shift;
-    $('#report-date').value = date;
-    syncReportScopeButtons();
-    await loadRecords();
-  },
-  onConfirm: ({ title, description, confirm, cancel }) =>
-    confirmText(title, description, confirm, cancel),
-  onConfigure: async (unit) => {
-    if (!canManage()) return;
-    await setView('settings');
-    if (state.view !== 'settings') return;
-    state.mappingLine = unit.line;
-    state.mappingModel = unit.model;
-    openSettingsStep('workforce');
-    $('#settings-body').scrollIntoView({ block: 'start' });
-  },
-  t,
-  number,
-  language: () => state.language,
-});
 applyTheme(state.theme);
 applyLanguage(state.language);
 $('#login-dialog').addEventListener('cancel', (e) => e.preventDefault());
@@ -3011,7 +3524,9 @@ administration = createSiteManagementUI({
     applyAccess();
   },
   confirm: (key) =>
-    confirmText(t(key), t('accessRevokeConfirm'), t('accessRevoke'), t('accessCancel')),
+    key === 'accessDeleteConfirm'
+      ? confirmText(t('accessDeleteUser'), t(key), t('accessDeleteUser'), t('accessCancel'))
+      : confirmText(t('accessRevoke'), t(key), t('accessRevoke'), t('accessCancel')),
 });
 $('#site-select').onchange = async (event) => {
   const chosen = event.target.value,
@@ -3027,14 +3542,7 @@ $('#site-select').onchange = async (event) => {
   const inert = [main.inert, sidebar.inert, controls.inert];
   let navigating = false;
   try {
-    if (
-      settingsSaving ||
-      personalOrder.busy ||
-      administration.isBusy() ||
-      !(await overviewEditor.guard()) ||
-      !(await entryController?.canLeave())
-    )
-      return;
+    if (settingsSaving || administration.isBusy()) return;
     if (
       settingsNeedProtection() &&
       !(await confirmText(
@@ -3108,11 +3616,8 @@ $('#login-form').addEventListener('submit', async (event) => {
   }
 });
 $('#logout').onclick = async () => {
-  if (personalOrder.busy) return toast(t('orderSaving'));
   if (settingsSaving) return;
-  if (!(await overviewEditor.guard()) || !(await entryController?.canLeave()))
-    return toast(t('resolveEntryChanges'));
-  const dirty = settingsNeedProtection() || entryController?.hasPendingChanges();
+  const dirty = settingsNeedProtection();
   if (dirty && !(await confirmAction('logoutTitle', 'logoutDesc', 'logout', 'continueEditing')))
     return;
   try {
@@ -3121,11 +3626,10 @@ $('#logout').onclick = async () => {
       body: '{}',
       allowAnonymous: true,
     });
-    entryController?.reset?.();
+    mesSyncPage.leave();
     state.draft = null;
     state.config = null;
     state.records.clear();
-    state.rowVersions = {};
     state.view = 'overview';
     $('#settings-body').innerHTML = '';
     $('#records-body').innerHTML = '';

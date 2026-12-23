@@ -2,41 +2,26 @@
  * only the existing Apply action copies schedules into the settings draft. */
 import { listOrder } from './list-order.js';
 
-export function linePickerGroups(config, language) {
+export function linePickerGroups(config) {
   const available = new Set(config.lines);
-  const groups = listOrder(
-    config.monitoring?.groups || [],
-    language,
-    (group) => group.name,
-    'groups',
-  )
+  const groups = listOrder(config.monitoring?.groups || [])
     .map((group) => ({
       id: 'group:' + group.id,
       name: group.name,
-      lines: listOrder(
-        [...new Set(group.lines.filter((line) => available.has(line)))],
-        language,
-        undefined,
-        'lines',
-      ),
+      lines: listOrder([...new Set(group.lines.filter((line) => available.has(line)))]),
     }))
     .filter((group) => group.lines.length);
   const assigned = new Set(groups.flatMap((group) => group.lines));
-  const remaining = listOrder(
-    config.lines.filter((line) => !assigned.has(line)),
-    language,
-    undefined,
-    'lines',
-  );
+  const remaining = listOrder(config.lines.filter((line) => !assigned.has(line)));
   if (remaining.length) groups.push({ id: 'ungrouped', name: null, lines: remaining });
   return groups;
 }
 
-export function linePickerMarkup(config, selected, { t, esc, language }) {
+export function linePickerMarkup(config, selected, { t, esc }) {
   return `<details class="line-multiselect" id="schedule-line-picker"><summary><span>${esc(t('chooseApplyLines'))}</span><b data-picker-count>${esc(t('selectedLineCount', { count: selected.length }))}</b></summary>
     <div class="line-picker-panel"><label class="line-picker-search">${esc(t('searchLines'))}<input type="search" data-line-picker-search placeholder="${esc(t('searchLines'))}" autocomplete="off"></label>
     <div class="line-picker-actions"><button type="button" class="button" data-action="schedule-select-all">${esc(t('selectAll'))}</button><button type="button" class="button" data-action="schedule-clear-lines">${esc(t('clearSelection'))}</button><span data-picker-results role="status"></span></div>
-    <div class="line-picker-groups">${linePickerGroups(config, language)
+    <div class="line-picker-groups">${linePickerGroups(config)
       .map(
         (group) =>
           `<section data-picker-section><label class="line-picker-group"><input type="checkbox" data-schedule-apply-group="${esc(group.id)}"><strong>${esc(group.name ?? t('ungroupedLines'))}</strong><small data-picker-group-count></small></label><div>${group.lines.map((line) => `<label class="line-picker-option" data-picker-option="${esc(line)}"><input type="checkbox" data-schedule-apply-line="${esc(line)}" ${selected.includes(line) ? 'checked' : ''}><span>${esc(line)}</span></label>`).join('')}</div></section>`,
@@ -54,7 +39,7 @@ export function updateLinePicker(root, config, selected, { t, language }) {
   root.querySelector('[data-picker-count]').textContent = t('selectedLineCount', {
     count: chosen.size,
   });
-  const groups = new Map(linePickerGroups(config, language).map((group) => [group.id, group]));
+  const groups = new Map(linePickerGroups(config).map((group) => [group.id, group]));
   let matches = new Set();
   for (const section of root.querySelectorAll('[data-picker-section]')) {
     const checkbox = section.querySelector('[data-schedule-apply-group]');

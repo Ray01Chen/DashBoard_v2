@@ -1,3 +1,9 @@
+import {
+  postgresTestEnv,
+  waitForServer,
+  TestDatabase,
+  insertHistoricalReport,
+} from './test-database.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -10,27 +16,32 @@ import { createTestClient, testAuthEnv } from './test-auth.mjs';
 import {
   upgradeProductionModels,
   productionKey,
-  productionUnits,
-  setProductionUnit,
+  productionSelection,
+  matchesProductionSelection,
   modelOf,
   productionIdentityMarkup,
   productionLabel,
 } from '../public/production-models.js';
+
+test('line-only detail selections never expand to another line or lose a missing model', () => {
+  const key = productionKey({ line: 'A', lineOnly: true });
+  assert.deepEqual(productionSelection(key), { line: 'A', model: null, lineOnly: true });
+  assert.equal(matchesProductionSelection({ line: 'A', model: 'M1' }, key), true);
+  assert.equal(matchesProductionSelection({ line: 'B', model: 'M1' }, key), false);
+  const missing = productionKey({ line: 'A', model: 'Missing' });
+  assert.equal(matchesProductionSelection({ line: 'A', model: 'M1' }, missing), false);
+  assert.equal(matchesProductionSelection({ line: 'B', model: 'Missing' }, missing), false);
+  assert.equal(matchesProductionSelection({ line: 'A' }, 'A'), true);
+  assert.equal(productionSelection('{broken'), null);
+});
 import {
   renameCatalogItem,
   removeCatalogItem,
   catalogImpact,
 } from '../public/catalog-settings.js';
-import {
-  addBatchMappings,
-  updateMapping,
-  mappingStaff,
-  handleWorkforceChange,
-} from '../public/workforce-settings.js';
+import {} from '../public/workforce-settings.js';
 import { buildProductionDefaults } from '../production-defaults.mjs';
 import { buildLineMonitor } from '../public/monitor.js';
-import { previewImport, importTemplate } from '../production-import.mjs';
-import { readSpreadsheet } from '../spreadsheet.mjs';
 
 test('visible line/model identities preserve full escaped values separately from plain labels', () => {
   const row = {
@@ -120,31 +131,6 @@ test('model migration preserves preset zero/null, teams, old snapshots and is id
   );
 });
 
-test('targets, personnel, mapping duplicates and model reassignment use the same production identity', () => {
-  const cfg = fixture(),
-    d = buildProductionDefaults(cfg, 'day');
-  assert.equal(d[1].dailyTarget, 500);
-  assert.equal(d[3].dailyTarget, 1000);
-  assert.deepEqual(d[1].slots, d[2].slots);
-  assert.equal(d[1].dayTeam, 'Team A');
-  assert.equal(d[3].owner, 'Team B');
-  assert.equal(mappingStaff(cfg, cfg.rows[3]).day[0].id, 'b');
-  const result = addBatchMappings(cfg, ['L'], [{ job: 'QA', station: 'Pack' }], undefined, 'B');
-  assert.equal(result.skipped, 1);
-  cfg.rows[2].active = false;
-  const id = cfg.rows[0].id;
-  assert.equal(updateMapping(cfg, 0, { model: 'B' }).ok, true);
-  assert.equal(cfg.rows[0].active, false);
-  assert.notEqual(cfg.rows.at(-1).id, id);
-  assert.equal(cfg.rows.at(-1).model, 'B');
-  handleWorkforceChange(cfg, {
-    dataset: { lineTarget: 'L', targetModel: 'B' },
-    value: '2500',
-  });
-  assert.equal(cfg.productionUnits[0].dailyTarget, 1000);
-  assert.equal(cfg.productionUnits[1].dailyTarget, 2500);
-});
-
 test('catalog rename updates targets, teams and references; retirement is a single draft action', () => {
   const cfg = fixture(),
     history = structuredClone(cfg.rows);
@@ -176,34 +162,7 @@ test('catalog rename updates targets, teams and references; retirement is a sing
   assert.deepEqual(cfg.productionUnits, []);
 });
 
-test('enabling models starts independent empty settings and disabling preserves mapping IDs', () => {
-  const cfg = fixture();
-  cfg.models.push('C');
-  assert.equal(setProductionUnit(cfg, 'L', 'C', true), true);
-  assert.equal(productionUnits(cfg).at(-1).dailyTarget, null);
-  assert.deepEqual(productionUnits(cfg).at(-1).staffing, {
-    day: [],
-    night: [],
-    owners: [],
-  });
-  setProductionUnit(cfg, 'L', 'A', false);
-  assert.equal(cfg.rows[0].id, 1);
-  assert.equal(cfg.rows[0].active, false);
-  assert.equal(cfg.rows[2].active, true);
-  assert.equal(cfg.rows[0].deleted, true);
-  setProductionUnit(cfg, 'L', 'A', true);
-  addBatchMappings(
-    cfg,
-    ['L'],
-    [{ job: 'QA', station: 'Pack' }],
-    () => 'new-after-removal',
-    'A',
-  );
-  assert.equal(cfg.rows.at(-1).id, 'new-after-removal');
-  assert.equal(cfg.rows[0].active, false);
-});
-
-test('monitor and spreadsheet import never aggregate or synchronize across models', () => {
+test('monitor never aggregates recorded output across models', () => {
   const cfg = fixture(),
     defaults = buildProductionDefaults(cfg, 'day');
   const records = cfg.rows.map((row) => ({
@@ -229,30 +188,6 @@ test('monitor and spreadsheet import never aggregate or synchronize across model
     monitor.map((m) => m.target),
     [500, 1000],
   );
-  const preview = (csv) =>
-    previewImport(
-      'models.csv',
-      Buffer.from(csv).toString('base64'),
-      cfg,
-      '2026-11-06',
-      'day',
-      records,
-      'en',
-      defaults,
-    );
-  assert.equal(preview('Line,Time slot,Actual\nL,08:00,20').errors[0].code, 'ambiguous');
-  const plan = preview(
-    'Line,Model,Station,Time slot,Target,Actual\nL,A,Pack,08:00,555,40\nL,A,Test,08:00,556,41\nL,B,Pack,08:00,999,80\nL,B,Test,08:00,998,81',
-  );
-  assert.deepEqual(plan.errors, []);
-  assert.deepEqual(
-    plan.rows.filter((r) => r.model === 'A').map((r) => r.changes[0].actual),
-    [40, 41],
-  );
-  assert.deepEqual(
-    plan.rows.filter((r) => r.model === 'B').map((r) => r.changes[0].target),
-    [999, 998],
-  );
 });
 
 test('output station settings belong to a model and follow catalog renames', () => {
@@ -274,123 +209,7 @@ test('output station settings belong to a model and follow catalog renames', () 
   assert.equal(Object.keys(cfg.monitoring.unitOutputSources).length, 1);
 });
 
-test('historical templates preserve model, retired station and interval identities for round-trip import', () => {
-  const cfg = fixture();
-  const snapshots = structuredClone(cfg.rows.slice(0, 2));
-  const records = snapshots.map((row) => ({
-    rowId: row.id,
-    rowSnapshot: row,
-    slots: [
-      {
-        id: 'retired',
-        start: '06:30',
-        end: '07:00',
-        target: 20,
-        actual: 15,
-        issue: '',
-      },
-    ],
-  }));
-  renameCatalogItem(cfg, 'models', 'A', 'New name');
-  cfg.rows[0].active = false;
-  const matrix = readSpreadsheet(
-    'template.xlsx',
-    importTemplate(cfg, 'day', '2026-11-06', {}, records).toString('base64'),
-  ).map((row) => row.map((cell) => cell.value));
-  const column = (name) => matrix[0].indexOf(name);
-  const historical = matrix.find((row) => Number(row[column('Row ID')]) === 1);
-  assert.equal(historical[column('Model')], 'A');
-  assert.equal(historical[column('Time slot')], '06:30-07:00');
-  historical[column('Actual')] = 55;
-  const csv = [matrix[0], historical].map((row) => row.join(',')).join('\n');
-  const preview = previewImport(
-    'history.csv',
-    Buffer.from(csv).toString('base64'),
-    cfg,
-    '2026-11-06',
-    'day',
-    records,
-    'en',
-  );
-  assert.deepEqual(preview.errors, []);
-  assert.deepEqual(
-    preview.rows.map((row) => row.model),
-    ['A'],
-  );
-  assert.ok(preview.rows.every((row) => row.changes[0].actual === 55));
-});
-
-test('whole-day templates group models and configured stations, with overnight slots in shift order', () => {
-  const cfg = fixture();
-  cfg.rows = [cfg.rows[1], cfg.rows[3], cfg.rows[0], cfg.rows[2]];
-  cfg.schedules.night = [
-    { id: 'n1', start: '23:00', end: '00:00', kind: 'production' },
-    { id: 'n2', start: '00:00', end: '01:00', kind: 'production' },
-  ];
-  const workbook = importTemplate(cfg, 'all', '2026-11-10');
-  const matrix = readSpreadsheet('all.xlsx', workbook.toString('base64')).map((row) =>
-    row.map((cell) => cell.value),
-  );
-  const header = matrix.shift();
-  const column = (name) => header.indexOf(name);
-  assert.deepEqual(
-    matrix.map((row) => [row[column('Model')], row[column('Row ID')], row[column('Shift')]]),
-    ['A:2', 'A:1', 'B:4', 'B:3'].flatMap((key) => {
-      const [model, id] = key.split(':');
-      return [
-        [model, id, 'day'],
-        [model, id, 'night'],
-        [model, id, 'night'],
-      ];
-    }),
-  );
-  assert.deepEqual(
-    matrix.slice(0, 3).map((row) => row[column('Time slot')]),
-    ['08:00-09:00', '23:00-00:00', '00:00-01:00'],
-  );
-  // Stored ZIP members let us check the actual workbook layout and relationships.
-  const xml = workbook.toString('utf8');
-  assert.match(xml, /autoFilter ref="A1:K13"/);
-  assert.match(xml, /xSplit="6" ySplit="1" topLeftCell="G2"/);
-  assert.match(xml, /PartName="\/xl\/styles.xml"/);
-  assert.match(xml, /Target="styles.xml"/);
-  assert.match(xml, /r="H2" s="3"/);
-  assert.match(xml, /min="4" max="4" width="40"/);
-
-  // Reverse worksheet order; the preview still follows configured station and
-  // captured overnight order while keeping original worksheet diagnostics.
-  const input = matrix
-    .slice()
-    .reverse()
-    .map((row) => {
-      const filled = [...row];
-      filled[column('Target')] = 12;
-      filled[column('Actual')] = 0;
-      return filled;
-    });
-  const preview = previewImport(
-    'all.csv',
-    Buffer.from([header, ...input].map((row) => row.join(',')).join('\n')).toString('base64'),
-    cfg,
-    '2026-11-10',
-    'all',
-  );
-  assert.deepEqual(preview.errors, []);
-  assert.deepEqual(
-    preview.rows.map((row) => [row.rowId, row.shift]),
-    [2, 1, 4, 3].flatMap((id) => [
-      [id, 'day'],
-      [id, 'night'],
-    ]),
-  );
-  assert.deepEqual(
-    preview.rows[1].changes.map((change) => change.slotId),
-    ['n1', 'n2'],
-  );
-  assert.ok(preview.rows.every((row) => row.changes.every((change) => change.actual === 0)));
-});
-
-test('line/model API saves isolate records, targets, imports and historical identities', async (t) => {
+test('line/model settings preserve archived reports and historical identities', async (t) => {
   const folder = await mkdtemp(path.join(tmpdir(), 'bp9-models-'));
   const socket = createServer().listen(0, '127.0.0.1');
   await once(socket, 'listening');
@@ -402,7 +221,7 @@ test('line/model API saves isolate records, targets, imports and historical iden
       ...process.env,
       ...testAuthEnv,
       PORT: String(port),
-      DB_PATH: path.join(folder, 'test.sqlite'),
+      ...postgresTestEnv(path.join(folder, 'test.sqlite')),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -418,22 +237,16 @@ test('line/model API saves isolate records, targets, imports and historical iden
   const report = async () =>
     (await client(`${base}/api/records?date=${date}&shift=day`)).json();
   try {
-    let ready = false;
-    for (let i = 0; i < 150; i++) {
-      try {
-        if ((await client(base + '/api/config')).ok) {
-          ready = true;
-          break;
-        }
-      } catch {}
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    assert.ok(ready);
+    await waitForServer(child, async () => (await client(base + '/api/config')).ok);
     let cfg = await (await client(base + '/api/config')).json();
     // Use the existing server's numeric mapping IDs; helper fixtures start at 1.
     const ids = cfg.rows.slice(0, 4).map((row) => row.id);
     const modelIds = Object.fromEntries(ids.map((id, index) => [index + 1, id]));
     const f = fixture();
+    // Stations come from the API; reuse the reported names instead of fixture ones.
+    const apiNames = { Pack: cfg.stations[0], Test: cfg.stations[1] };
+    for (const row of f.rows) row.station = apiNames[row.station];
+    delete f.stations;
     cfg = {
       ...cfg,
       ...f,
@@ -452,64 +265,26 @@ test('line/model API saves isolate records, targets, imports and historical iden
     let res = await put('/api/config', cfg);
     assert.equal(res.status, 200, await res.clone().text());
     cfg = await res.json();
-    let snapshot = await report();
-    const save = async (fixtureId, slots, expectedExtra = []) => {
-      const id = modelIds[fixtureId];
-      const row = cfg.rows.find((r) => r.id === id);
-      return put('/api/entry/records/' + id, {
-        date,
-        shift: 'day',
-        version: snapshot.records.find((r) => r.rowId === id)?.version || 0,
-        configVersion: cfg.version,
-        slots,
-        expectedValues: [
-          ...cfg.rows
-            .filter((r) => r.active && productionKey(r) === productionKey(row))
-            .map((r) => ({
-              rowId: r.id,
-              slots: (snapshot.records.find((v) => v.rowId === r.id) || snapshot.defaults[r.id])
-                .slots,
-            })),
-          ...expectedExtra,
-        ],
-      });
-    };
-    await t.test(
-      'shared save writes only the selected model and leaves presets alone',
-      async () => {
-        res = await save(1, [{ id: cfg.schedules.day[0].id, target: 550, actual: 30 }]);
-        assert.equal(res.status, 200, await res.clone().text());
-        assert.equal((await res.json()).syncedRecords.length, 1);
-        snapshot = await report();
-        assert.deepEqual(
-          snapshot.records.map((r) => r.rowId),
-          ids.slice(0, 2),
-        );
-        assert.equal(snapshot.defaults[modelIds[3]].slots[0].actual, null);
-        const stored = await (await client(base + '/api/config')).json();
-        assert.equal(stored.productionUnits[0].dailyTarget, 1000);
-      },
-    );
-    await t.test('cross-model expected membership rejects atomically', async () => {
-      res = await save(
-        1,
-        [{ id: cfg.schedules.day[0].id, actual: 99 }],
-        [{ rowId: modelIds[3], slots: snapshot.defaults[modelIds[3]].slots }],
-      );
-      assert.equal(res.status, 409);
-      assert.deepEqual((await report()).records, snapshot.records);
-    });
-    await t.test(
-      'a station note in another model never inherits the first models output',
-      async () => {
-        res = await save(3, [{ id: cfg.schedules.day[0].id, issue: 'Model B only' }]);
-        assert.equal(res.status, 200);
-        const saved = await res.json();
-        assert.equal(saved.slots[0].actual, null);
-        assert.equal(saved.slots[0].target, 1000);
-        snapshot = await report();
-      },
-    );
+    const db = new TestDatabase(path.join(folder, 'test.sqlite'));
+    try {
+      for (const row of cfg.rows.filter((row) => ids.includes(row.id))) {
+        insertHistoricalReport(db, {
+          row,
+          date,
+          slots: [
+            {
+              ...cfg.schedules.day[0],
+              target: 100,
+              actual: row.model === 'A' ? 30 : 12,
+              issue: '',
+            },
+          ],
+        });
+      }
+    } finally {
+      db.close();
+    }
+    const snapshot = await report();
     await t.test('invalid model references and duplicate units are rejected', async () => {
       const invalid = structuredClone(cfg);
       invalid.productionUnits.push({ ...invalid.productionUnits[0] });

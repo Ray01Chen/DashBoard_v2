@@ -1,0 +1,93 @@
+{
+  "RESULT": "OK",
+  "MESSAGE": [
+    {
+      "LINE_NAME": "CDS3-01",
+      "MO_NUMBER": "MO-1",
+      "MODEL_NAME": "ECD68000047",
+      "GROUP_NAME": "AOI_CDBU_01",
+      "PASS_QTY": 3,
+      "FAIL_QTY": 0,
+      "REPASS_QTY": 0,
+      "REFAIL_QTY": 0,
+      "LASTDATE": "2026-12-21 08:07:39"
+    },
+    {
+      "LINE_NAME": "CDS3-01",
+      "MO_NUMBER": "MO-2",
+      "MODEL_NAME": "ECD68000047",
+      "GROUP_NAME": "AOI_CDBU_02",
+      "PASS_QTY": 4,
+      "FAIL_QTY": 0,
+      "REPASS_QTY": 0,
+      "REFAIL_QTY": 0,
+      "LASTDATE": "2026-12-21 08:10:54"
+    },
+    {
+      "LINE_NAME": "CDS3-01",
+      "MO_NUMBER": "MO-3",
+      "MODEL_NAME": "ECD68000047",
+      "GROUP_NAME": "AOI_CDBU_03",
+      "PASS_QTY": 4,
+      "FAIL_QTY": 0,
+      "REPASS_QTY": 0,
+      "REFAIL_QTY": 0,
+      "LASTDATE": "2026-12-21 08:12:04"
+    },
+    {
+      "LINE_NAME": "CDS3-01",
+      "MO_NUMBER": "MO-1",
+      "MODEL_NAME": "ECD68000047",
+      "GROUP_NAME": "FVI CDBU",
+      "PASS_QTY": 4,
+      "FAIL_QTY": 0,
+      "REPASS_QTY": 0,
+      "REFAIL_QTY": 0,
+      "LASTDATE": "2026-12-21 08:19:32"
+    },
+    {
+      "LINE_NAME": "CDS3-01",
+      "MO_NUMBER": "MO-2",
+      "MODEL_NAME": "ECD68000047",
+      "GROUP_NAME": "FVICDBU01",
+      "PASS_QTY": 4,
+      "FAIL_QTY": 0,
+      "REPASS_QTY": 0,
+      "REFAIL_QTY": 0,
+      "LASTDATE": "2026-12-21 08:19:15"
+    },
+    {
+      "LINE_NAME": "CDS3-01",
+      "MO_NUMBER": "MO-3",
+      "MODEL_NAME": "ECD68000047",
+      "GROUP_NAME": "PACKING CDBU",
+      "PASS_QTY": 4,
+      "FAIL_QTY": 0,
+      "REPASS_QTY": 0,
+      "REFAIL_QTY": 0,
+      "LASTDATE": "2026-12-21 08:19:43"
+    },
+    {
+      "LINE_NAME": "CDS3-01",
+      "MO_NUMBER": "MO-1",
+      "MODEL_NAME": "5581207188",
+      "GROUP_NAME": "ATS2 CDBU",
+      "PASS_QTY": 18,
+      "FAIL_QTY": 0,
+      "REPASS_QTY": 0,
+      "REFAIL_QTY": 0,
+      "LASTDATE": "2026-12-21 08:57:10"
+    },
+    {
+      "LINE_NAME": "CDS3-01",
+      "MO_NUMBER": "MO-2",
+      "MODEL_NAME": "ECD68000047",
+      "GROUP_NAME": "AUTOSCREW1_CDBU3",
+      "PASS_QTY": 2,
+      "FAIL_QTY": 0,
+      "REPASS_QTY": 0,
+      "REFAIL_QTY": 0,
+      "LASTDATE": "2026-12-21 08:58:18"
+    }
+  ]
+}

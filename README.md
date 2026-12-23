@@ -1,69 +1,132 @@
 # BP PULSE — BP9 Production Center
 
-以 Node.js 24.11+、原生 JavaScript／CSS 與 SQLite 建立的生產填報及監控系統。支援中文、英文、泰文及五種顏色主題，前後端共用生產時段、目標與告警規則。
+以 Node.js 24.11+、原生 JavaScript／CSS 與 PostgreSQL 建立的生產監控系統。支援中文、英文、泰文、多廠區權限與 MES 後端同步。正式資料統一保存於 PostgreSQL 的 `temp` schema。
 
-## 多廠區與權限（Phase 1）
-
-已支援 System Admin、Site Admin、User 與廠區資料隔離。既有 `manager` 管理員是預設 System Admin，其他舊帳號只取得原廠區權限；自訂管理員可於首次升級前設 `BP_SYSTEM_ADMIN_USERNAME`。新廠區由管理介面建立，不需另一套服務。
-
-**升級前先停止舊版 worker 並備份。** 首次新版本啟動會先做 SQLite 一致性備份，再執行有驗證、可回滾的 Migration。不要只退回舊程式而保留多廠區資料庫。操作、資料表、API、備份／回復與限制見 [多廠區交付與部署指南](./docs/MULTI_SITE.md)。
-
-登入後由「目前廠區」切換。新使用者預設唯讀，填報／匯入／匯出須授權；所有驗證均在後端執行。登入帳號與現場人員名冊分開管理。
-
-## 第一次接手，先看什麼？
-
-1. 先依下面的「啟動」把網站開起來，實際走過 **設定 → 生產填報 → 生產總覽**。
-2. 閱讀 [使用教學](./docs/USER_GUIDE.md)，理解班表、Target／Actual、來源站、告警與歷史資料。
-3. 閱讀 [程式維護導覽](./docs/CODE_GUIDE.md)，依正在修改的功能找模組；不用先從頭讀完 `app.js`。
-4. 執行 `npm ci`、`npm run check`，建立修改前的基準；畫面或操作變更再執行瀏覽器測試。
+生產細節及全螢幕產線視窗使用同一張大型圖，切換每小時／累計並聯合工站多選。各站使用共用產線目標，分別顯示產量、差額與達成率；缺漏／未到時段在分析中計 0，實際曲線只畫已開始的時段，缺漏以空心圓連線，未到時段不畫點或連線。目標虛線保留完整範圍，原始資料與總覽告警不變。保留早晚班人員及負責人，明細按日期／時段排序。API 執行及技術資訊僅顯示於 MES 同步紀錄。操作及計算規則見[生產分析說明](./docs/PRODUCTION_ANALYSIS.md#生產細節的共用篩選與圖表)。
 
 ## 啟動
 
-需要 **Node.js 24.11 或更新版本**。
+生產細節支援多選異常紀錄、單行說明、修改與撤銷，保留操作者及 audit。產量只使用既有 MES 計算結果，不提供手動增減；歷史調整資料保留但不參與任何計算。總覽異常圖示與人員名稱保留清楚間距，可聯合產線分組、異常與告警顏色篩選；操作見[生產分析說明](./docs/PRODUCTION_ANALYSIS.md#異常清單與總覽篩選)。
 
-```sh
-npm start
+總覽各線趨勢將已開始但缺資料的時段補 0 連線，並區別缺資料與實際零產量；未來實績保持隱藏。生產細節圖下另有「每小時產量表／累計產量表」，各工站分欄，與圖表共用全部篩選、模式、目標及刷新結果，原始明細保留。
+
+1. 執行 `npm ci`。
+2. 將 [.env.example](./.env.example) 複製為本機 `.env`，填入 PostgreSQL 連線資訊。程式自動讀取，環境變數優先。
+3. 有舊 SQLite 資料時，停止舊服務，執行 `npm run db:migrate -- data/production.sqlite`；全新資料庫可省略。
+4. 執行 `npm start`，開啟 <http://localhost:43871/>。Windows 建議直接執行 [start.cmd](./start.cmd)，或在 PowerShell 執行 `./start.ps1`；這三種入口共用相同的 Windows 計時保護。首次下載官方 Node.js 24.23.0，需要連線至 nodejs.org；之後使用本機快取並驗證 SHA-256。
+
+### Windows 計時相容處理
+
+若出現 `Assertion failed: new_time >= loop->time`，表示 Node.js 的 libuv 讀到倒退的原生計時值。Windows／虛擬化環境曾有跨核心計時不同步的案例，但不能僅憑這行錯誤確定本機原因。參考 [libuv 上游調查](https://github.com/libuv/libuv/pull/5159)。
+
+[start.ps1](./start.ps1) 在建立 Node.js **之前**，先將啟動器限制在目前允許的一個邏輯處理器；Node、Web、資料庫及 MES worker 都會繼承此限制，避開跨核心讀取計時值。此設定只作用於這次啟動的程序，不改變 Windows 全域計時設定、BIOS、資料庫或排程間隔。所有執行緒共用一個邏輯處理器，CPU 密集工作可能變慢；Linux 不套用此限制。這是避開已知觸發條件的相容措施，不能保證修復所有硬體／虛擬化計時異常。
+
+正式入口使用 `.runtime/node-v24.23.0.exe`，固定官方版本並以官方 SHA-256 驗證下載及快取；原有 `.runtime/node.exe` 保留。**不要再直接用舊的 `node server.mjs` 啟動 Windows 服務**，那會略過計時保護。`npm start` 已轉接至同一啟動器；Linux 維持直接載入服務。
+
+可先執行以下診斷，檢查實際 CPU mask、原生計時值、事件迴圈及三個 worker。此命令不連資料庫、不呼叫 MES API，也不啟動 Web：
+
+```powershell
+.\start.ps1 -CheckRuntime
 ```
 
-開啟 <http://localhost:43871/>。Windows 也可雙擊 [start.cmd](./start.cmd)；它會呼叫 [start.ps1](./start.ps1)，優先使用本機或 `.runtime/` 的 Node.js，必要時下載官方可攜版本。
+成功時最後一行會顯示 Node／libuv 版本、`processorAffinity`、四個執行緒的採樣總數及 `clockRegressions: 0`。診斷通過只代表測試期間未發現異常；若正式運行仍出現同一 assertion，請保留發生時間與錯誤紀錄，進一步檢查 Windows／韌體／虛擬化平台更新。
 
-服務沒有第三方執行期依賴；`npm ci` 安裝的是開發檢查工具。全新資料庫由 `data/template.json` 初始化預設廠區；後續新廠區使用獨立空白清單與通用班表，不複製別廠人員或生產資料。
+| 環境變數                                                                | 用途                                                   |
+| ----------------------------------------------------------------------- | ------------------------------------------------------ |
+| `PGHOST`／`PGPORT`                                                      | PostgreSQL 主機／連線埠，預設 127.0.0.1／5432          |
+| `PGDATABASE`／`PGUSER`／`PGPASSWORD`                                    | 資料庫、帳號及密碼；密碼僅存本機環境                   |
+| `PGSCHEMA`                                                              | 正式預設 `temp`，測試使用隔離 schema                   |
+| `PORT`                                                                  | 網站連線埠，預設 43871                                 |
+| `MES_HEADERS_JSON`                                                      | 後端 MES 認證 Header                                   |
+| `MES_OAUTH_TOKEN_URL`／`MES_OAUTH_CLIENT_ID`／`MES_OAUTH_CLIENT_SECRET` | OAuth 2.0 取 token 端點及應用程式認證                  |
+| `MES_OAUTH_SCOPE`／`MES_OAUTH_CLIENT_AUTH`                              | OAuth Scope 及 Basic／表單 client 認證方式             |
+| `MES_BASE_URL`                                                          | MES API 基底 URL                                       |
+| `PG_BIN`                                                                | 可選的 pg_dump／pg_restore 目錄                        |
+| `BP_MANAGER_PASSWORD`／`BP_MEMBER_PASSWORD`                             | 全新資料庫初始密碼，預設 manager／member；既有密碼不變 |
+| `BP_COOKIE_SECURE`／`BP_TRUST_PROXY`                                    | TLS 與可信任反向代理設定                               |
 
-| 環境變數                             | 用途                                                           |
-| ------------------------------------ | -------------------------------------------------------------- |
-| `PORT`                               | 服務 Port，預設 `43871`                                        |
-| `DB_PATH`                            | SQLite 路徑，預設 `data/production.sqlite`                     |
-| `BP_MANAGER_PASSWORD`                | 全新資料庫的 manager 初始密碼，預設 `manager`                  |
-| `BP_SYSTEM_ADMIN_USERNAME`           | 首次遷移指定既有管理員為唯一 bootstrap System Admin            |
-| `BP_COOKIE_SECURE`／`BP_TRUST_PROXY` | 正式 TLS／可信任反向代理的 Cookie 及 Origin 設定，詳見部署指南 |
-| `BP_MEMBER_PASSWORD`                 | 全新資料庫的 member 初始密碼，預設 `member`                    |
+帳號、廠區、權限、config、歷史、生產紀錄、稽核與 MES 資料均存於 PostgreSQL。服務不再使用 `DB_PATH` 或讀寫 SQLite；原始檔與遷移備份保留。詳見 [PostgreSQL 與 MES 操作說明](./docs/MES_POSTGRES.md)。
 
-預設 manager 可管理廠區及帳號；member 保留預設廠區的原填報能力。新帳號依廠區角色與勾選功能授權。帳密雜湊保存在資料庫，重啟不會重設。環境變數由啟動命令或部署環境提供，專案不會自動讀取 `.env`。
+## MES 與前端操作
+
+「設定 → MES 同步紀錄」（`/settings/mes-sync`）集中顯示 GROUPRECORD 的各線來源站點、最後嘗試／成功時間、下次執行、結果摘要及分頁歷史。可搜尋、多選產線、按狀態篩選、按名稱及時間排序。原始產量按泰國來源曆日查詢，表格可搜尋、欄位排序及分頁；來源資料與技術明細集中在此頁，一般生產頁只顯示業務資料。一般使用者唯讀。
+
+管理員在「MES 同步紀錄」設定唯一的「API 自動更新間隔（秒）」，範圍 1–86400 整數秒，按「儲存更新間隔」後生效。新設定預設 300 秒（每條線每 5 分鐘讀一次目前整點區間）。既有分鐘設定在版本化 migration 中乘以 60 並標記秒數，例如 3 分鐘轉為 180 秒，重啟不會重複轉換。「重新獲取資料」依配置線序，每條線一次 GROUPRECORD 讀回所有站點，補抓所選泰國曆日尚未定案的小時。頁面的「更新清單」與一般自動刷新只讀 DB。權限、版本、交易稽核、租約及 429 冷卻照常生效。
+
+API 更新設定位於「MES 同步紀錄」最上方，分開顯示已儲存值與未儲存輸入；一般使用者只能查看。正常採集以下次執行時間＝上次成功完成＋已儲存秒數計算。儲存新值會重新計算既有正常工作的時間，已到期者排入執行；執行中的工作完成後使用最新值。手動更新、失敗重試與 429／Retry-After 時間保留，不因修改間隔而延後手動工作或繞過冷卻。排程器每秒掃描，請求另有逐線間隔，因此不是所有產線同秒呼叫；設定小於整輪處理時間時，實際頻率仍受排隊、請求間距與上游回應時間限制。歷史補抓使用獨立的限量流程。畫面刷新秒數是獨立設定，不會被 API 間隔覆蓋。
+
+「基礎資料與班別時間」維護產線、職務與班別時間。站點清單為唯讀：列出 API 回報的所有 GROUP_NAME（不重複），可依名稱升冪／降冪排序並在卡片內捲動，不能手動新增或改名。同頁另有「預設產量來源字段」與「預設生產細節站別字段」兩張卡片：一次輸入一個字段按新增，加入下方清單，可移除；每個字段顯示目前符合幾條線。字段以忽略大小寫、空白、連字號、底線、點與斜線的方式模糊比對各線的 GROUP_NAME。對應檔匯入、計算與 API 見 [生產資料與來源追溯](./docs/PRODUCTION_ANALYSIS.md)。
+
+每天早上 08:00（泰國時間，生產日起點）背景同步會套用字段一次；字段修改後的下一輪同步也會立即套用。產量來源只填入「尚未配置來源」的產線，已手動配置的產線不變，沒有符合的站點就維持未配置、總覽不顯示該線產量；以字段帶入的來源在總覽顯示「已預設 某字段」。生產細節預設站別每次依字段重新計算，各線各自比對自己的 GROUP_NAME，因此不同機種／產線會得到各自的預設。
+
+採集以 GROUPRECORD 每 5 分鐘逐線查詢，一次取得該線所有站點；只需在產線配置選擇產量來源。生產細節沒有獨立選單，從生產總攬點擊各線進入，預設顯示該線的預設站別，沒有預設站別時不顯示站點數據。總覽、目標、告警及產量匯出只使用產量來源站點；今日（早上 08:00 起）沒有產量的產線排在最後。
+
+「產線配置」由上而下為：產線選擇、每日目標設定、來源站點設定（可多選，勾選站點數量相加為本線產量）、人員顯示（帶入產線人員配置，需修改時按按鈕前往），最下方列出該線 API 回報的所有站點。站點不需設定排序，也不在此設定職務。
+
+儲存只送出草稿並直接使用伺服器回傳的已儲存設定，不再額外讀回核對；版本衝突時自動讀取最新設定合併後重試，最多三次。設定只保留目前有效的配置，移除的對應不再保留墓碑資料，歷史生產紀錄保存自己的配置快照，匯出仍可列出。
+
+晚班歸屬開始日：例如 11/26 晚班為 11/26 晚上至 11/27 早上，11/26 凌晨應選 11/25 晚班。正常採集查泰國當天；背景另每分鐘限量補抓一個最近七個已結束曆日的來源，沿用相同端點及限流。詳見 [生產來源與計算](./docs/PRODUCTION_ANALYSIS.md)。
+
+背景 worker 持續處理 GROUPRECORD，優先尚未成功及到期失敗來源，並輪替照顧逾期來源。遇到 429 依上游冷卻暫停；舊成功資料保留，重啟不繞過冷卻。管理員在總覽按「重新獲取資料」會排入所選日期的逐線採集；一般使用者的「更新畫面」讀取 DB。
+
+只更新一條線時，展開該線卡片下拉區，按「重新採集本線資料」。它使用目前生產日期、班別及該線勾選工站；晚班跨日會補齊已到達的來源曆日。同線所有機種共用採集，按鈕顯示「更新中」並停用重複操作，完成後刷新已保存數量、曲線與告警，保留排序及展開狀態。其他線不加入此次手動採集，背景排程照常。沒有可採集工站時按鈕停用；一般使用者不顯示。詳細請求、錯誤與結果仍只到 MES 同步紀錄查看。
+
+每 5 分鐘對每條線送一次 GROUPRECORD（`/{MES_FACTORY}/GROUPRECORD/LINE_NAME/{LINE_NAME}/START_TIME/{START_TIME}/END_TIME/{END_TIME}`，時間為泰國時間 `YYYY-MM-DD HH:00`），範圍是目前整點小時（08:20 → 08:00–09:00），回傳該線所有站點（GROUP_NAME）。每小時前 10 分鐘也重抓上一小時；重啟或斷線後，當天（泰國日期）所有尚未在結束 10 分鐘後成功讀取的小時於同一輪全部補抓，更早的 24 小時內小時每輪最多補 3 個。每次讀取後，產線只保留 API 回報過的站點（GROUP_NAME）。資料先寫 PostgreSQL。已移除產線資訊與工單資訊的請求、排程、解析及介面；歷史資料表與已套用 migration 保留。
+
+GROUPRECORD 由後端 OAuth 2.0 Client Credentials 取 token，快到期自動更新，401 重取並重試一次。Token 請求是認證步驟。既有憑證及環境設定保留，不提交 Git。新增站點請使用主資料與產線配置，機種直接從有效 GROUPRECORD 發現。
+
+半小時產量使用 `PASS_QTY`，按來源日期／產線／站點／工單／機種／時段去重後加總至整點小時；不只讀最後時段。`FAIL_QTY`、`REPASS_QTY`、`REFAIL_QTY` 分開保存，工單累計不參與計算。重抓保留舊時段，補齊新時段及更正；空回應或失敗不清除舊資料。手動每日目標按生產分鐘與明確勾選「計入目標」的休息分鐘分配，保留整數總和。
+
+機種以完整 MES 型號比對；設定中 ECD 型號後的描述可分離，例如 ECD17020037-HPRV2-12KW 對應 ECD17020037。已辨識的當前產線與正式工站，即使過站資料尚未取得仍顯示目標，實際值保留缺值。有效 GROUPRECORD 不依賴當前工單／機種補充、職務、人員或目標設定。後續刷新失敗或部分資料待確認時，繼續顯示已驗證數量並標示狀態；缺值不補零，衝突紀錄不計入。總覽依個人產線順序（未設定時依配置順序）顯示，機種排序僅影響同一條線內的機種，問題線與未配置線留在原位置。
+
+產線明細保留網址中的產線、機種、日期及班別，重新整理或返回不會擴大成全部產線；無資料時只顯示該線空狀態。已設定來源站點但沒有機種／產量時仍顯示來源站名，不要求職務、人員或目標填齊，也不顯示「產線配置未完成」提醒。尚未生產、停用及已結束的班次不觸發生產 Alert；已生產後的零產出仍正常判斷，API 失敗不代表停產。Alert 門檻、啟用、燈色與閃爍設定沿用保存值。
+
+停滯告警比較前後兩筆成功保存的有效採集。第一筆只建立基準，至少第二筆完成比較才判斷；同來源、曆日、機種、工單與時段的數量增加，或近期新增時段有產量，均以本次成功採集時間清除未生產告警並重新計時。既有時段在結束後增加也算兩筆間的增量；首次補回已結束的歷史時段不代表現在生產。數量相同、只有 LASTDATE 改變或向下修正都不重置，持續無增量才依既有門檻變色及外框閃爍。LASTDATE 不作為停滯起點，也不從開班時間回推。空回應不確認數量未變；API 失敗期間不觸發停滯，超過兩個採集間隔加 20 秒的連續觀察容限或失敗後恢復時重新建立基準，未知期間不算停滯。比較基準保存在 PostgreSQL 快照，重啟後延續有效基準。休息不計秒數，尚未生產、停用及班次結束不觸發生產告警；其他已啟用告警仍獨立判斷。批次請求預設間隔 6.5 秒，可由 `MES_MIN_REQUEST_INTERVAL_MS` 設定；429 至少退避 60 秒。
+
+排程直接依已儲存的產線配置建立請求：MES 查詢名稱決定 GROUPRECORD 路由，站點來自回應的 GROUP_NAME；沒有另一份需維護的採集產線名單。API 回傳的完整機種代碼優先，例如 `ECD18010040-B` 不會被截成 `ECD18010040`。歷史配置仍保留，範圍篩選每線計算一次；相同資料重整不應增加對應或改變設定版本。
+
+人工產量填報、批次編輯、補零、重設及生產 Excel 匯入已移除。既有生產歷史仍可查詢；「編輯異常紀錄」與 CSV 匯出各自授權。產線／工站、班表、目標及帳號管理維持使用。
+
+Windows 關閉服務：在執行 `npm start` 的終端按 `Ctrl+C`，Web 與背景 worker 會一併結束；重新執行 `npm start` 即重啟。若由 [start.cmd](./start.cmd) 啟動，使用它開啟的服務視窗；先以 `Get-NetTCPConnection -LocalPort 43871 -State Listen | Select-Object OwningProcess` 及 `Get-CimInstance Win32_Process -Filter "ProcessId=<PID>" | Select-Object ExecutablePath,CommandLine` 確認程序，勿按名稱停止所有 Node 程序。資料庫設定保持原本內容。
+
+若目前由背景程序運行、找不到服務視窗，可在 PowerShell 用以下指令核對並停止本專案，再以可見終端啟動。此操作不修改資料或設定；啟動後以同一個終端的 `Ctrl+C` 關閉：
+
+```powershell
+Set-Location D:\Projects\DashBoard_prod
+$serviceId = @(Get-NetTCPConnection -LocalPort 43871 -State Listen | Select-Object -ExpandProperty OwningProcess -Unique)
+if ($serviceId.Count -ne 1) { throw 'Unexpected service listeners' }
+$service = Get-CimInstance Win32_Process -Filter "ProcessId=$($serviceId[0])"
+$allowedNodes = @((Join-Path $PWD '.runtime\node.exe'), (Join-Path $PWD '.runtime\node-v24.23.0.exe'))
+$serverPath = (Resolve-Path server.mjs).Path
+$expected = '^"?' + [regex]::Escape($service.ExecutablePath) + '"?\s+(?:"?' + [regex]::Escape($serverPath) + '"?|(?:\.\\)?server\.mjs)\s*$'
+if ($service.ExecutablePath -notin $allowedNodes -or $service.CommandLine -notmatch $expected) { throw 'Service identity mismatch' }
+Stop-Process -Id $serviceId[0]
+.\start.cmd
+```
 
 ## 文件各自做什麼？
 
 | 文件                                        | 何時閱讀                                            |
 | ------------------------------------------- | --------------------------------------------------- |
-| [USER_GUIDE.md](./docs/USER_GUIDE.md)       | 一般操作入口：設定流程、填報、總覽、告警與時段      |
+| [USER_GUIDE.md](./docs/USER_GUIDE.md)       | 一般操作入口：設定流程、總覽、異常、告警與時段      |
 | [USER_GUIDE.en.md](./docs/USER_GUIDE.en.md) | 對應的英文操作說明                                  |
 | [MANAGER_GUIDE.md](./docs/MANAGER_GUIDE.md) | 管理員設定、人員、配置與班表操作                    |
-| [MEMBER_GUIDE.md](./docs/MEMBER_GUIDE.md)   | 填報、貼上、異常、匯入與儲存衝突                    |
+| [MEMBER_GUIDE.md](./docs/MEMBER_GUIDE.md)   | 看板、歷史報表與異常紀錄                            |
 | [MULTI_SITE.md](./docs/MULTI_SITE.md)       | 多廠區操作、RBAC、API／資料表、Migration 與部署回復 |
 | [CODE_GUIDE.md](./docs/CODE_GUIDE.md)       | 工程師入口：模組責任、資料流程、相容限制與寫法      |
 | [VALIDATION.md](./docs/VALIDATION.md)       | 各版本實際檢查結果；由上往下是新到舊，不是操作教學  |
 
-網站內的 `/guide` 由 `public/help.js` 依帳號角色與語言顯示精簡教學；它不是直接讀取 Markdown。功能修改時應同步維護兩者。`docs/images/` 是實際瀏覽器操作截圖；`docs/examples/production-import-template.xlsx` 是 DEMO 格式範例，實際填報請下載網站依目前設定產生的範本。
+網站內的 `/guide` 由 `public/help.js` 依帳號角色與語言顯示精簡教學；它不是直接讀取 Markdown。功能修改時應同步維護兩者。`docs/images/` 是實際瀏覽器操作截圖。
 
 ## 程式與資料放哪裡？
 
 | 路徑                                                                 | 用途                                                                    |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `site-migration.mjs`、`site-access.mjs`、`site-management.mjs`       | 廠區遷移、請求範圍、後端 RBAC 與廠區／使用者管理                        |
-| `server.mjs`、`auth.mjs`                                             | HTTP、SQLite、登入、權限、交易、版本檢查與稽核                          |
-| 根目錄其他 `.mjs`                                                    | 預設目標、班表驗證、批次填報、匯入與 Excel／CSV 編解碼                  |
+| `server.mjs`、`auth.mjs`                                             | HTTP、PostgreSQL、登入、權限、交易、版本檢查與稽核                      |
+| 根目錄其他 `.mjs`                                                    | 預設目標、班表驗證、MES 及工站對應檔處理                                |
 | `public/app.js`、`public/pages.js`                                   | 前端組裝、頁面路由、載入資料及事件協調                                  |
-| `public/entry.js`                                                    | 填報、儲存佇列、矩形貼上、批次與匯入操作                                |
-| `public/monitor*.js`、`public/dashboard.js`、`public/line-detail.js` | 總覽、數字呈現、圖表、分頁動畫與明細                                    |
+| `public/monitor*.js`、`public/dashboard.js`、`public/line-detail.js` | 總覽、數字呈現、圖表與明細                                              |
 | `public/alerts.js`、`public/alert-display.js`                        | 告警計算與多語言原因／燈號顯示                                          |
 | `public/*-settings.js`、`public/site-management.js`、其他共用 `.js`  | 設定 UI、班表／目標／機種識別、排序與多選                               |
 | `public/*.css`、`public/index.html`                                  | 共用頁殼、主題、版面與功能區樣式；`design-system.css` 最後載入          |
@@ -72,9 +135,9 @@ npm start
 | `data/template.json`                                                 | 新資料庫初始化需要的原始設定；服務啟動仍會讀取，必須保留                |
 | `temp.xlsx`                                                          | 原始 Excel 解析回歸測試樣本；不是可隨意刪除的暫存檔，服務啟動不直接讀它 |
 | `tests/`                                                             | `npm test` 自動發現 `*.test.mjs`；`test-auth.mjs` 是共用測試輔助        |
-| `scripts/`                                                           | 真實瀏覽器驗證與程式／Git 檢查；各 audit 由 browser-smoke 組合執行      |
+| `scripts/`                                                           | 真實瀏覽器驗證與程式／Git 檢查；指定獨立 `test_` 資料庫執行瀏覽器驗證   |
 
-目前與歷史生產資料存於 SQLite，不在 Excel 或 Git 裡。備份 SQLite 前應停止服務或使用一致性備份工具，避免只複製主檔而漏掉 WAL。
+目前與歷史資料存於 PostgreSQL；使用 `npm run db:backup` 產生指定 schema 的一致性備份。原始 SQLite 僅供離線遷移。
 
 ## Coding Style 與驗證
 
@@ -93,17 +156,17 @@ npm run check
 | `npm run syntax:check`                         | 解析 JavaScript，不執行或啟動服務                              |
 | `npm run repository:check`                     | 檢查 Git 索引未混入本機產物，並驗證忽略規則                    |
 | `npm test`                                     | 使用獨立測試資料庫的功能與 API 測試                            |
-| `npm run db:backup`／`db:verify`／`db:restore` | SQLite 一致性備份、驗證與明確停機回復；操作前讀部署指南        |
+| `npm run db:backup`／`db:verify`／`db:restore` | PostgreSQL schema 備份、驗證與明確停機回復；操作前讀 MES 指南  |
 | `npm run test:browser`                         | 實際 Chromium 操作回歸，使用臨時資料庫與 Port                  |
 
 瀏覽器測試另需 Chrome／Edge 及測試工具；它們不屬於服務依賴：
 
 ```sh
 npm install --no-save --prefix .runtime/browser-audit playwright-core@1.56.1
-npm run test:browser
+PGDATABASE=test_bp_dashboard npm run test:browser
 ```
 
-Linux 可用 `BP_BROWSER_PATH=/usr/bin/chromium npm run test:browser` 指定瀏覽器；Windows 腳本會搜尋 Chrome／Edge。重拍教學截圖使用 `npm run test:browser -- --screenshots`。目前沒有 TypeScript 或編譯／打包流程，因此沒有 Type Check／Build 指令。
+Linux 可用 `BP_BROWSER_PATH=/usr/bin/chromium npm run test:browser` 指定瀏覽器；Windows 請先以 PowerShell 設定 `$env:PGDATABASE="test_bp_dashboard"`（使用已建立的獨立測試資料庫）；腳本會搜尋 Chrome／Edge。現行驗證涵蓋唯讀前端、MES 設定與三語介面；設定面板截圖留於本機 `.runtime/mes-settings.png`。目前沒有 TypeScript 或編譯／打包流程。
 
 ## 哪些應提交 Git？
 
@@ -113,6 +176,22 @@ Linux 可用 `BP_BROWSER_PATH=/usr/bin/chromium npm run test:browser` 指定瀏�
 
 一次性邀請郵件及指定日期的舊模擬指南已移除；需要查當時內容可從 Git 歷史取得。現行測試、來源範本與歷史資料相容程式仍有用途，不能因檔名像舊檔或沒有直接 import 就刪除。
 
-### 個人清單排序與總覽直接編輯
+### 產線排序與生產總覽
 
-頁首／全螢幕的「清單排序」以資料庫保存每個使用者、廠區與清單類型的顯示順序；不再用名稱自動覆蓋。總覽線體可在下方表格逐站編輯目標、實績與異常，沿用原填報 API、廠區 RBAC、樂觀鎖及審計欄位。操作及截圖見 [使用教學](docs/USER_GUIDE.md#總覽工具列與多站點填報)，程式入口見 [CODE_GUIDE](docs/CODE_GUIDE.md#個人排序與總覽多站點編輯)。
+生產總覽一次顯示全部產線／機種。產線順序以「系統設定 → 基礎資料 → 產線清單」為準：拖曳 ⠿ 或按 A–Z／Z–A 調整後按「儲存設定」，全站共用。生產總覽依此順序排列，今天（08:00 起）沒有產量的產線排在最後；不再有個人「清單排序」。問題線留在原位置並標示狀態。每張產線卡的目標、實績、差異、達成率等寬排列、不加框：標籤在左上，數字在下方靠左，不超出卡片。
+
+手動產線目標會顯示虛線參考曲線；每個機種各自套用完整產線手動目標：產線 400，機種 A、B 都各為 400；彙總按機種相加，單一機種不跨站重複計數。
+
+已配置產線的 GROUPRECORD 收到新機種後，會自動新增機種對應並在後續讀取或畫面刷新時顯示，不需人工新增機種；重複採集不會新增重複卡片。新機種同樣使用產線手動目標及產量來源站點。
+
+「系統設定 → 基礎資料 → 班表範本與線體時段」可選擇產線或範本，每個休息時段提供「計入目標」開關，按「儲存設定」生效。舊設定預設不計入；關閉時該段目標為 0，開啟時將該段分鐘納入分配，每個機種的每日總目標保持不變。整點報表合併同小時內符合設定的分鐘；完整排除的休息小時為 0。休息期間收到的真實產量仍保留，休息身分、有效生產工時及未生產告警的排除規則不變。歷史報表使用採集時保存的班表與開關，不跟著今天的修改重算。
+
+跨午夜仍在生產中的班次沿用目前產線手動目標；已結束的生產日使用當時保存的產線目標。後來出現的機種也套用同一份已確認的目標。舊快照缺少產線目標欄位時，僅在已捕獲的機種目標全部相同且有效時沿用；目標互異、明確未設定或歷史計畫未知時，不拿今天的設定補寫歷史。此處只修正讀取計算，不改寫既有快照。
+
+生產總覽的非產線資訊集中在「分組總覽」一列：標題旁緊接累計目標／實績／差額（無框，細線分隔），接著日期、今天、全天／早班／晚班、時段／每日／目前累計（及數量／金額）、產線分組，最右側為自動刷新秒數、「選項」與「匯出報表」；寬度不足才換行，按鈕仍在右下。「選項」內含旋轉畫面、全螢幕、異常／告警篩選與顯示區塊開關。總覽不再提供「重新獲取資料」與「清除篩選」；手動採集只在「設定 → MES 同步紀錄」。
+
+總覽移除狀態分類、Live、燈點、生產狀態及當前時段標示。達成率只標示「時段／每日／累計」與數值，不提供說明按鈕。時段比較當前整段目標；每日比較完整生產日目標與已取得實績；累計到截止時段，包含進行中時段的完整目標、不含未來時段。空白及零目標不計百分比。卡片上方排列產線、數值與趨勢，下方整列自動帶出當班「姓名(職務)」，以「、」分隔，不加早晚班標籤，N/A 不顯示；一般、全螢幕及手機皆維持單行，超長名單可在人員區水平捲動查看。告警收在下拉區，啟用閃爍時只有卡片外框閃爍；減少動態效果模式保留靜態框色。生產細節顯示早晚班人員及既有負責人，不另設分配入口。
+
+生產細節頂部只有「返回」（產線／機種已在篩選列，不再重複標題）；篩選列的產線、機種由總覽帶入且唯讀，可再選工單、工站與異常；接著是「產量趨勢圖」（每小時／累計），有異常紀錄時，該線（或該工站）對應時段的點直接換成閃爍的紅色星形，懸浮或聚焦顯示該時段所有異常；再來是只顯示時段與數字的「每小時產量表」，右上角為「匯出報表」，最後一列為合計（每小時模式加總，N/A 不計；累計模式為最後時段累計值），沒收到資料顯示 N/A；異常紀錄之後才是告警訊息與早晚班人員。已移除：頁內日期／班別／時段／產線分組／產線選擇、重新獲取資料、清除篩選、各工站產量與目標、生產明細。
+
+生產總覽「選項」提供「旋轉畫面 90°／恢復原方向」，將同一個總覽及工具列順時針旋轉，交換可用寬高，供直立安裝的螢幕觀看；不是另一套直向卡片排版。一般與全螢幕都可使用，日期、班別、篩選、產線順序、數值、人員及告警不因旋轉改變。選擇依帳號及廠區保存在目前瀏覽器；還原顯示預設會恢復原方向。舊的直向排版偏好不會自動啟用旋轉。此功能不修改 Windows 的螢幕方向，也不觸發 API 採集；若已在 Windows 設為直向，可維持網頁原方向。
